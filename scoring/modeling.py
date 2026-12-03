@@ -175,10 +175,8 @@ def reason_codes(lr_model, X, num, binary, cat, ref_mean, n_pos=3, n_neg=2):
             return f"{label(f)}: missing"
         if f == "log_distance":
             return f"Distance: {np.expm1(v):,.0f} mi"
-        if f in ("merit_award", "need_award", "net_price"):
-            return f"{label(f)}: ${v:,.0f}"
         if f.startswith("days_"):
-            return f"{label(f)} ({v:,.0f} days before term)"
+            return f"{label(f)}: {v:,.0f}"
         return f"{label(f)}: {v:g}"
 
     pos, neg = [], []
@@ -256,8 +254,8 @@ def train_stage(f: pd.DataFrame, name: str, stage_cfg: dict, cfg: dict) -> dict:
     }
 
 
-def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int) -> dict:
-    f = build_features(base, cfg, cutoff_days=cutoff_days)
+def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.DataFrame | None = None) -> dict:
+    f = build_features(base, cfg, cutoff_days=cutoff_days, activities=activities)
     years = sorted(int(v) for v in f["entry_year"].unique())
     stages = {name: train_stage(f, name, scfg, cfg) for name, scfg in cfg["stages"].items()}
 
@@ -265,13 +263,14 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int) -> dict:
         d = f[mask & (f["pop_deposited"] == 1)]
         return float(d["enrolled"].mean()) if len(d) else 1.0
 
-    def outside(mask):  # enrollees who weren't in the funnel yet at the snapshot, per cohort
+    def outside_ratio(mask):  # late enrollees (not in funnel at snapshot) per person who was in it
         d = f[mask]
-        return float((d["enrolled"].astype(bool) & (d["in_funnel"] == 0)).sum() / max(1, d["entry_year"].nunique()))
+        late = (d["enrolled"].astype(bool) & (d["in_funnel"] == 0)).sum()
+        return float(late / max(1, d["in_funnel"].sum()))
 
     all_rows = pd.Series(True, index=f.index)
     bundle = {"stages": stages, "cutoff_days": int(cutoff_days), "years": years,
-              "deposit_show_rate": show_rate(all_rows), "not_yet_in_funnel": outside(all_rows)}
+              "deposit_show_rate": show_rate(all_rows), "late_enroll_ratio": outside_ratio(all_rows)}
 
     if len(years) >= 2:  # project the latest class from its snapshot using only earlier cohorts
         latest = f["entry_year"] == years[-1]
@@ -284,7 +283,8 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int) -> dict:
         dep = latest & (f["pop_deposited"] == 1)
         lines.append({"stage": "Already deposited", "people": int(dep.sum()),
                       "projected": float(dep.sum() * show_rate(~latest)), "actual": int(f.loc[dep, "enrolled"].sum())})
-        lines.append({"stage": "Not in funnel yet", "people": None, "projected": outside(~latest),
+        lines.append({"stage": "Not in funnel yet", "people": None,
+                      "projected": outside_ratio(~latest) * int(f.loc[latest, "in_funnel"].sum()),
                       "actual": int((f.loc[latest, "enrolled"].astype(bool) & (f.loc[latest, "in_funnel"] == 0)).sum())})
         bundle["backtest"] = {"year": years[-1], "lines": lines,
                               "projected": sum(l["projected"] for l in lines),

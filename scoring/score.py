@@ -17,7 +17,8 @@ def days_before_term(as_of: pd.Timestamp, entry_year: int, cfg: dict) -> int:
     return int((term_start(pd.Series([entry_year]), cfg).iloc[0] - as_of).days)
 
 
-def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
+def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp,
+          activities: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     years = base["entry_year"].unique()
     if len(years) != 1:
         raise ValueError(f"Score one entry cohort at a time; found {sorted(years)}")
@@ -27,7 +28,7 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp) -> t
                       f"{days} days out. Retrain with --as-of {as_of:%Y-%m-%d} for calibrated numbers.")
 
     stages = bundle["stages"]
-    f = build_features(base, cfg, cutoff_days=days)
+    f = build_features(base, cfg, cutoff_days=days, activities=activities)
     closed = {s.lower() for s in cfg["data"].get("closed_statuses", [])}
     if "app_status" in f:
         f.loc[f["app_status"].fillna("").str.lower().isin(closed), [f"pop_{s}" for s in STAGE_ORDER]] = 0
@@ -64,7 +65,7 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp) -> t
     extra = [{"current_stage": "Deposited", "people": n_dep,
               "projected_enroll": n_dep * bundle["deposit_show_rate"]},
              {"current_stage": "Not in funnel yet (historical avg)", "people": np.nan,
-              "projected_enroll": bundle["not_yet_in_funnel"]}]
+              "projected_enroll": bundle["late_enroll_ratio"] * int(f["in_funnel"].sum())}]
     summary = pd.concat([summary, pd.DataFrame(extra)], ignore_index=True).round(1)
     order = {"Admit": 0, "Applicant": 1, "Inquiry": 2}
     scored = scored.sort_values(["current_stage", "p_next_step"], key=lambda c: c.map(order) if c.name == "current_stage" else -c)

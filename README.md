@@ -1,81 +1,86 @@
 # MVNU enrollment prediction
 
-Predictive scores for traditional first-year recruitment, built from past cohorts.
-Three stage models, each answering one question:
+Predictive scoring for traditional first-year recruitment, built from past cohorts in Slate.
+It produces two things:
+
+1. **Slate scorecards.** Points tables (0–100) that Slate can calculate itself, so every inquiry,
+   applicant and admit carries a live engagement-and-fit score counselors can sort by.
+   See [docs/slate-guide.md](docs/slate-guide.md) for exports, privacy setup and the Slate build.
+2. **Class projection.** Python models that estimate how many current students will enroll,
+   broken out by stage, with per-student probabilities and reasons.
+
+Three stages, each answering one question:
 
 | Stage | Who gets scored | Predicts |
 |---|---|---|
 | Inquiry → Application | open inquiries | will they apply? |
-| Application → Admit | pending applicants | will they be admitted (complete the file)? |
+| Application → Admit | pending applicants | will they complete the file and be admitted? |
 | Admit → Enroll (yield) | admits who haven't deposited | will they enroll at census? |
 
-Each person gets a 0–100 stage score, an A–E tier (quintiles), a probability of enrolling, and plain-English reasons ("Visited campus; Distance: 24 mi" helping, "Net price: $31,000" hurting). Adding up everyone's probability gives a projected class, broken out by stage.
+No financial aid data is used; Slate doesn't have it.
 
 ## How it avoids the usual traps
 
-**Snapshot training.** A December score has to be learned from December, not from end-of-season data. For each past cohort the pipeline rebuilds the funnel as it stood the same number of days before term start: who had inquired, applied, been admitted or deposited by then, and whether they had visited or filed the FAFSA yet. Anything after that day is hidden from the model. Retrain whenever you score at a different point in the cycle (monthly is plenty; it takes seconds).
+**Snapshot training.** A December score has to be learned from December, not from end-of-season data. For each past cohort the pipeline rebuilds the funnel as it stood that many days before term start: who had inquired, applied, been admitted or deposited, and what they'd clicked, visited or attended by then. Anything after that day is hidden.
 
-**Honest validation.** Models train on the older cohorts and get tested on the newest one they never saw. The report also backtests the whole class projection: "standing in December 2025, what would we have projected for Fall 2026?" against what actually happened.
+**One scorecard for the whole year.** A Slate score doesn't know what month it is, so the scorecards are trained on several snapshots (late October through June) stacked together. The report shows they hold up at each point in the cycle.
 
-**No leakage, no demographics.** Deposit, housing and orientation can't be inputs (config `never_features`). Sex, race/ethnicity and first-gen status are never inputs either; they're only used to check the model works equally well across groups.
+**Engagement that can't backfire.** Lifetime activity counts pile up the longer someone sits at a stage, which makes stalled applicants look engaged. Applicant and admit scorecards use last-90-day counts, and engagement is constrained so doing more never costs points. Email opens are left out of the scorecard because privacy features open mail automatically; clicks are used instead.
 
-**Simple when the data is thin.** Logistic regression and gradient boosting are both tried and the better one on the holdout cohort wins. If a stage has too few people on the snapshot day (e.g. pending apps in December), it falls back to the historical rate instead of fitting noise.
+**Honest validation.** Everything trains on the older cohorts and is tested on the newest one it never saw. The report also backtests the class projection: "standing in December 2025, what would we have projected for Fall 2026?"
 
-## Using your real data
+**No leakage, no demographics.** Deposit, housing and orientation can't be inputs. Sex, race/ethnicity and first-gen status are never inputs either; they're only used to check accuracy across groups.
 
-1. Export one row per prospect per entry term from Slate/your CRM for the last 3 fall cohorts (completed cycles), plus a second export of the current cycle. Columns it can use are listed in `config/config.yaml` under `column_map`. Only `id` and `entry_term` are required, but dates matter most: inquiry, application, admit, deposit, first visit and FAFSA received dates make snapshot training work.
-2. Save the files in `data/raw/`. **This folder is gitignored. Never commit real student records.**
-3. In `config/config.yaml`, point `data.files` at them and edit `column_map` so each name on the left points at your export's header. Delete lines for columns you don't have.
-4. Run:
+## Running it
+
+Put exports in `data/raw/` (gitignored: **never commit student records**), point `data.files` and `data.activity.files` in `config/config.yaml` at them, and match `column_map` to your headers. Then:
 
 ```bash
 pip install -r requirements.txt
 ```
 
 ```bash
-python -m scoring run --as-of 2026-12-03 --input data/raw/current_cycle.csv
+python -m scoring run --as-of 2026-12-03 --input data/raw/current_fall2027.csv --activity data/raw/activity_fall2027.csv
 ```
 
-Outputs land in `outputs/` (also gitignored):
+Outputs land in `outputs/` (gitignored):
 
-- `model_report.html`: validation, backtest, lift and calibration charts, drivers, fairness check
-- `scored_current_cycle.csv`: one row per person with stage score, tier, `p_enroll`, and reasons
-- `class_projection.csv`: projected enrollees by current stage
-- `model_bundle.joblib`: the trained models
+| File | What it's for |
+|---|---|
+| `model_report.html` | validation, backtest, charts, drivers, fairness check, scorecards |
+| `slate_scorecard.csv` | the points tables to build in Slate |
+| `slate_scorecard_check.csv` | Python's points per student, to verify the Slate build |
+| `scored_current_cycle.csv` | per-student probability, tier and reasons |
+| `class_projection.csv` | projected enrollees by stage |
 
-`train` and `score` also run separately. `--as-of` defaults to today.
+`train` and `score` also run separately. `--as-of` defaults to today. Retrain the scorecards once a year after census; retrain the projection whenever you score at a different point in the cycle (it takes seconds).
 
 ## Trying it on sample data
 
-`data/sample/` holds synthetic records (not real students) shaped like a CRM export, so you can see everything working:
+Synthetic records (not real students) shaped like Slate exports:
 
 ```bash
 python scripts/make_sample_data.py
 ```
 
 ```bash
-python -m scoring run --as-of 2026-12-03 --input data/sample/current_fall2027.csv
+python -m scoring run --as-of 2026-12-03 --input data/sample/current_fall2027.csv --activity data/sample/activity_fall2027.csv
 ```
 
 ```bash
 python -m pytest -q
 ```
 
-## Things worth adding once real data is in
-
-- **Zip code → distance.** If the export has zip but not distance, add latitude/longitude per zip (free Census ZCTA centroid file) and the pipeline computes miles from campus.
-- **Engagement with dates.** Email opens, event RSVPs and portal logins are strong signals but only usable if each has a timestamp, so the snapshot can hide future activity.
-- **More cohorts.** Three years is a workable minimum. Each added year makes the holdout test and the small early-cycle stages more reliable. COVID-era cohorts (Fall 2020–21) are probably worth leaving out.
-- **Net price detail.** Yield models at small private schools usually lean heavily on aid. If packaging dates are available, gate them like visits.
-
 ## Layout
 
 ```
-config/config.yaml        column mapping, stage definitions, feature lists
-scoring/data.py           loading, column mapping, snapshot feature engineering
-scoring/modeling.py       training, holdout validation, backtest, drivers, reason codes
-scoring/score.py          scoring a live cycle and projecting the class
-scoring/report.py         HTML report
+config/config.yaml           column mapping, activity types, stages, scorecard bands
+docs/slate-guide.md          exports, privacy, building and checking the scorecard in Slate
+scoring/data.py              loading, snapshot features, engagement counts
+scoring/modeling.py          stage models, holdout validation, backtest, reason codes
+scoring/scorecard.py         points scorecards for Slate
+scoring/score.py             scoring a live cycle, class projection
+scoring/report.py            HTML report
 scripts/make_sample_data.py  synthetic data generator
-tests/                    leakage, mapping, and end-to-end tests
+tests/                       leakage, engagement, scorecard and end-to-end tests
 ```

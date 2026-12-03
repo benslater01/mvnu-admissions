@@ -16,9 +16,10 @@ from pathlib import Path
 import joblib
 import pandas as pd
 
-from .data import canonicalize, load_config, read_files, term_start
+from .data import canonicalize, load_activities, load_config, read_files, term_start
 from .modeling import train_all
 from .report import render
+from .scorecard import apply_scorecard, build_scorecard, table_frame
 from .score import days_before_term, score
 
 
@@ -44,7 +45,9 @@ def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
     print(f"Loaded {len(base):,} records, cohorts {sorted(int(y) for y in base['entry_year'].unique())}. "
           f"Snapshot: {cutoff} days before term (as of {as_of:%b %-d} for Fall {entry}).")
 
-    bundle = train_all(base, cfg, cutoff)
+    acts = load_activities(cfg)
+    bundle = train_all(base, cfg, cutoff, acts)
+    bundle["scorecards"] = {st: build_scorecard(base, cfg, st, acts) for st in cfg["stages"]}
     for s in bundle["stages"].values():
         h = s["holdout"]
         print(f"  {s['label']:<28} n={h['n']:>5}  AUC={h['auc']:.3f}  predicted {h['predicted_total']:.0f} "
@@ -52,6 +55,11 @@ def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
     if "backtest" in bundle:
         b = bundle["backtest"]
         print(f"  Backtest: projected Fall {b['year']} class {b['projected']:.0f} vs actual {b['actual']}")
+    for c in bundle["scorecards"].values():
+        if c and c["validation"]:
+            v = c["validation"]
+            print(f"  Slate scorecard {c['label']:<28} AUC={v['auc']:.3f} vs unrestricted model "
+                  f"{v['full_model_auc']:.3f} (Fall {v['year']}, all snapshots)")
 
     bundle["as_of"] = as_of.strftime("%Y-%m-%d")
     bundle["sample_data"] = any("sample" in p for p in cfg["data"]["files"])
@@ -63,17 +71,28 @@ def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
                for k, v in bundle["stages"].items()}
     metrics["backtest"] = bundle.get("backtest")
     (out / "model_metrics.json").write_text(json.dumps(metrics, indent=2))
-    print(f"Wrote {out / 'model_report.html'}")
+    table_frame(bundle["scorecards"]).to_csv(out / "slate_scorecard.csv", index=False)
+    print(f"Wrote {out / 'model_report.html'} and {out / 'slate_scorecard.csv'}")
     return bundle
 
 
-def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp):
+def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp, activity_path: str | None = None):
     cfg = load_config(cfg_path)
     out = _out_dir(cfg)
     bundle = joblib.load(out / "model_bundle.joblib")
     base = canonicalize(read_files([str(Path(input_path).resolve())]), cfg)
-    scored, summary = score(base, bundle, cfg, as_of)
+    acts = load_activities(cfg, [str(Path(activity_path).resolve())] if activity_path else None)
+    scored, summary = score(base, bundle, cfg, as_of, acts)
     scored.to_csv(out / "scored_current_cycle.csv", index=False)
+    # Scorecard points per person, to check a Slate build matches Python
+    from .data import build_features
+    from .score import STAGE_NAMES
+    f = build_features(base, cfg, cutoff_days=days_before_term(as_of, int(base["entry_year"].iloc[0]), cfg),
+                       activities=acts)
+    parts = [apply_scorecard(f[f[f"pop_{st}"] == 1].reset_index(drop=True), card, cfg).assign(stage=STAGE_NAMES[st])
+             for st, card in bundle.get("scorecards", {}).items() if card is not None]
+    if parts:
+        pd.concat(parts, ignore_index=True).to_csv(out / "slate_scorecard_check.csv", index=False)
     summary.to_csv(out / "class_projection.csv", index=False)
     print(summary.to_string(index=False))
     print(f"\nProjected incoming class: {summary['projected_enroll'].sum():.0f}")
@@ -86,6 +105,7 @@ def main():
     ap.add_argument("command", choices=["train", "score", "run"])
     ap.add_argument("--config", default="config/config.yaml")
     ap.add_argument("--input", help="current-cycle export to score")
+    ap.add_argument("--activity", help="current-cycle activity export (default: data.activity.files)")
     ap.add_argument("--as-of", default=None, help="YYYY-MM-DD, default today")
     a = ap.parse_args()
     as_of = pd.Timestamp(a.as_of) if a.as_of else pd.Timestamp.today().normalize()
@@ -94,7 +114,7 @@ def main():
     if a.command in ("train", "run"):
         train(a.config, as_of)
     if a.command in ("score", "run"):
-        run_score(a.config, a.input, as_of)
+        run_score(a.config, a.input, as_of, a.activity)
 
 
 if __name__ == "__main__":

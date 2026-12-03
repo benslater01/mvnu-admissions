@@ -40,13 +40,32 @@ data:
     first_visit_date: First Campus Visit Date
     visit_count: Campus Visits
     fafsa_date: FAFSA Received Date
-    merit_award: Merit Award
-    need_award: Need-Based Award
-    net_price: Net Price
     student_type: Student Type
     gender: Sex
     ethnicity: Race/Ethnicity
     first_gen: First Generation
+
+  # Engagement: one export (or several) with one row per activity. In Slate this is
+  # typically a query per source (message opens/clicks, event attendance, pings,
+  # interactions, portal logins) each with a literal "Activity Type" column.
+  activity:
+    files:
+      - data/sample/activity_*.csv
+    column_map:
+      id: Study ID
+      type: Activity Type
+      date: Activity Date
+    # Each activity also gets a recent-window count, named like n_portal_logins_90d.
+    # Lifetime counts pile up the longer someone sits at a stage, which makes
+    # long-stalled applicants look engaged; recent counts don't.
+    recent_days: 90
+    types:                      # feature name: activity type values that count toward it
+      n_email_opens: [Email Open]
+      n_email_clicks: [Email Click]
+      n_web_visits: [Web Visit, Ping]
+      n_events: [Event Attended]
+      n_interactions: [Counselor Interaction, Phone Call, Text Reply]
+      n_portal_logins: [Portal Login]
 
   # Keep only this population (matched against student_type, case-insensitive). Remove to keep all.
   population_filter:
@@ -69,23 +88,56 @@ stages:
   inquiry_to_app:
     label: Inquiry to Application
     target: applied
-    numeric: [log_distance, days_inquiry_before_term, hs_gpa, test_score]
-    binary: [in_state, athlete, legacy, visited]
+    numeric: [log_distance, days_inquiry_before_term, hs_gpa, test_score,
+              n_email_opens, n_email_clicks, n_web_visits, n_events, n_interactions, days_since_last_activity]
+    binary: [in_state, athlete, legacy, visited, active_last_30]
     categorical: [first_source, denomination, intended_major]
 
   app_to_admit:
     label: Application to Admit
     target: admitted
-    numeric: [hs_gpa, test_score, log_distance, days_app_before_term]
-    binary: [in_state, athlete, legacy, test_missing, visited]
+    numeric: [hs_gpa, test_score, log_distance, days_app_before_term,
+              n_email_clicks_90d, n_events, n_interactions_90d, n_portal_logins_90d, days_since_last_activity]
+    binary: [in_state, athlete, legacy, test_missing, visited, active_last_30]
     categorical: [first_source, denomination]
 
   admit_to_enroll:
     label: Admit to Enroll (yield)
     target: enrolled
-    numeric: [log_distance, hs_gpa, merit_award, need_award, net_price, days_admit_before_term]
-    binary: [in_state, athlete, legacy, visited, fafsa_filed]
+    numeric: [log_distance, hs_gpa, days_admit_before_term,
+              n_email_clicks_90d, n_web_visits_90d, n_events, n_interactions_90d, n_portal_logins_90d,
+              days_since_last_activity]
+    binary: [in_state, athlete, legacy, visited, fafsa_filed, active_last_30]
     categorical: [denomination, first_source, intended_major]
+
+# Points scorecards to rebuild inside Slate (python -m scoring train writes them to outputs/).
+scorecard:
+  # Stacked snapshots of past cycles, in days before term start (~late Oct, Dec, Feb, Apr, Jun),
+  # so one static set of points works all year.
+  snapshots_days_before_term: [300, 240, 180, 120, 75]
+  max_points: 100
+  # test_missing/active_last_30 are redundant once banded. Email opens are dropped because
+  # Apple Mail and other privacy features "open" messages automatically; clicks are reliable.
+  drop: [test_missing, active_last_30, n_email_opens]
+  monotonic: true                          # numeric bands only move one way (no zig-zag points)
+  # Doing more of these can never cost points. If the data says otherwise (usually
+  # survivorship: likely enrollees deposit and leave the pool), the feature gets 0 points.
+  never_negative: [n_email_clicks, n_web_visits, n_events, n_interactions, n_portal_logins,
+                   n_email_clicks_90d, n_web_visits_90d, n_interactions_90d, n_portal_logins_90d,
+                   visited, fafsa_filed]
+  # "No activity yet" mostly means "just inquired"; don't let it outscore real activity.
+  missing_is_lowest: [days_since_last_activity]
+  # Band edges. Pick round numbers Slate rules can match exactly.
+  bins:
+    distance_miles: [50, 100, 200, 400]
+    hs_gpa: [3.0, 3.5, 3.8]
+    test_score: [1000, 1200, 1400]
+    days_inquiry_before_term: [270, 365, 455]
+    days_app_before_term: [150, 210, 270]
+    days_admit_before_term: [120, 180, 240]
+    days_since_last_activity: [30, 90, 180]
+    n_email_opens: [2, 5, 10, 20]
+    counts: [1, 2, 4, 8]                  # every other n_* activity count
 
 model:
   candidates: [logistic, gbm]

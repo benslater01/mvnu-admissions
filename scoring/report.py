@@ -29,6 +29,7 @@ svg text{fill:var(--text-2);font-size:11px}svg .lbl{fill:var(--text);font-size:1
 svg .hit:hover+.mark,svg .mark:hover{opacity:.75}
 .note{background:var(--surface-2);border-radius:8px;padding:12px 16px;margin:12px 0}
 .note li{margin:4px 0}code{font-size:13px}
+table.card tr.first td{border-top:1px solid var(--text-2)}table.card td{border-bottom-color:transparent}
 """
 
 
@@ -241,6 +242,69 @@ trained only on earlier cohorts, compared with who actually enrolled.</p>
 """
 
 
+def band_chart(bands, w=480, h=230):
+    """Holdout conversion rate by scorecard points band (single series)."""
+    pad_l, pad_b, pad_t = 40, 34, 12
+    iw, ih = w - pad_l - 8, h - pad_b - pad_t
+    ticks = nice_ticks(max(b["rate"] for b in bands) * 1.08 or 0.01)
+    top = ticks[-1]
+    bw = iw / len(bands)
+    parts = [f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="Conversion rate by scorecard points">']
+    for v in ticks:
+        y = pad_t + ih - ih * v / top
+        parts.append(f'<line x1="{pad_l}" x2="{w - 8}" y1="{y:.1f}" y2="{y:.1f}" stroke="var(--grid)"/>'
+                     f'<text x="{pad_l - 6}" y="{y + 4:.1f}" text-anchor="end">{v * 100:g}%</text>')
+    for i, b in enumerate(bands):
+        x = pad_l + i * bw + 2
+        bh = ih * b["rate"] / top
+        y = pad_t + ih - bh
+        rad = min(4, bh / 2)
+        tip = f"{b['band']} points: {b['n']:,} people, {pct(b['rate'])} converted"
+        parts.append(f'<g><title>{esc(tip)}</title><rect x="{x - 2:.1f}" y="{pad_t}" width="{bw:.1f}" height="{ih}" '
+                     f'fill="transparent"/><rect class="mark" x="{x:.1f}" y="{y:.1f}" width="{max(bw - 4, 1):.1f}" '
+                     f'height="{bh + rad:.1f}" rx="{rad:.1f}" fill="var(--s1)"/></g>'
+                     f'<text x="{x + (bw - 4) / 2:.1f}" y="{h - pad_b + 16}" text-anchor="middle">{b["band"].split("–")[0]}</text>')
+    parts.append(f'<rect x="{pad_l}" y="{pad_t + ih:.1f}" width="{iw}" height="6" fill="var(--surface)"/>'
+                 f'<line x1="{pad_l}" x2="{w - 8}" y1="{pad_t + ih}" y2="{pad_t + ih}" stroke="var(--ref)"/>'
+                 f'<text x="{pad_l + iw / 2}" y="{h - 4}" text-anchor="middle">Scorecard points (band start)</text></svg>')
+    return "".join(parts)
+
+
+def scorecard_section(card, tiers):
+    if not card:
+        return ""
+    v = card["validation"]
+    head = ""
+    if v:
+        head = f"""<div class="tiles">
+ <div class="tile"><b>{v['auc']:.2f}</b><span>scorecard AUC on unseen Fall {v['year']}, all snapshots</span></div>
+ <div class="tile"><b>{v['full_model_auc']:.2f}</b><span>unrestricted model on the same data (the cost of whole points)</span></div>
+ <div class="tile"><b>{card['n_rows']:,}</b><span>stacked person-snapshots trained on</span></div>
+</div>"""
+        per = "".join(f"<tr><td>{r['days_before_term']} days before term</td><td>{r['n']:,}</td><td>{r['auc']:.3f}</td></tr>"
+                      for r in v["by_snapshot"])
+        head += (f"<div class='grid2'><div><h3>Unseen-cohort conversion by points</h3>{band_chart(v['bands'])}</div>"
+                 "<div><h3>Holds up across the cycle</h3><table><tr><th>Snapshot</th><th>People</th><th>AUC</th></tr>"
+                 f"{per}</table></div></div>")
+    rows, last = "", None
+    for r in card["table"]:
+        name = esc(r["feature_label"]) if r["feature"] != last else ""
+        last = r["feature"]
+        rows += (f"<tr{' class=first' if name else ''}><td>{name}</td><td style='text-align:left'>{esc(r['band'])}</td>"
+                 f"<td>{r['points']}</td><td>{'<1%' if 0 < r['share_of_people'] < 0.005 else pct(r['share_of_people'], 0)}</td></tr>")
+    cuts = card["tier_cuts"]
+    tier_txt = ", ".join(f"{t}: {c}+" for t, c in zip(tiers, cuts)) + f", {tiers[-1]}: below {cuts[-1]}"
+    return f"""
+<h2>Slate scorecard: {esc(card['label'])}</h2>
+<p class="sub">Points add up to at most {card['max_points']}. Trained on past cycles stacked at
+{', '.join(str(d) for d in card['snapshots'])} days before term so one set of points works all year.
+Tiers (quintiles of past students): {esc(tier_txt)}.</p>
+{head}
+<details open><summary>Points table</summary>
+<table class="card"><tr><th>Feature</th><th style="text-align:left">Band</th><th>Points</th><th>Share of students</th></tr>{rows}</table>
+</details>"""
+
+
 def render(bundle: dict, cfg: dict) -> str:
     stages = bundle["stages"]
     sample = " (SAMPLE DATA)" if bundle.get("sample_data") else ""
@@ -268,4 +332,5 @@ Retrain when you score at a different point in the cycle.</div>
 </ul></div>
 {backtest_section(bundle)}
 {sections}
+{"".join(scorecard_section(c, cfg.get("model", {}).get("tiers", list("ABCDE"))) for c in bundle.get("scorecards", {}).values())}
 </main></body></html>"""

@@ -102,7 +102,55 @@ def term_start(years: pd.Series, cfg: dict) -> pd.Series:
     return pd.to_datetime(years.astype(int).astype(str) + "-" + cfg["institution"].get("term_start", "08-20"))
 
 
-def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None) -> pd.DataFrame:
+def load_activities(cfg: dict, files: list[str] | None = None) -> pd.DataFrame | None:
+    """Read the activity export(s): one row per engagement event with id, type and date.
+
+    Activity types are mapped to feature names by data.activity.types in the config;
+    unmapped types are ignored.
+    """
+    acfg = cfg["data"].get("activity")
+    if not acfg:
+        return None
+    raw = read_files(files or acfg["files"], cfg["_root"])
+    headers = {c.strip().lower(): c for c in raw.columns}
+    cols = {}
+    for canon in ["id", "type", "date"]:
+        src = headers.get(str(acfg["column_map"][canon]).strip().lower())
+        if src is None:
+            raise ValueError(f"Activity export has no '{acfg['column_map'][canon]}' column")
+        cols[canon] = raw[src]
+    a = pd.DataFrame(cols)
+    a["date"] = pd.to_datetime(a["date"], errors="coerce")
+    lookup = {str(v).strip().lower(): feat for feat, vals in acfg["types"].items() for v in vals}
+    a["feature"] = a["type"].astype(str).str.strip().str.lower().map(lookup)
+    unmapped = a.loc[a["feature"].isna(), "type"].value_counts()
+    if len(unmapped):
+        print(f"Ignoring unmapped activity types: {', '.join(f'{k} ({v:,})' for k, v in unmapped.head(8).items())}")
+    return a.dropna(subset=["feature", "date"])[["id", "feature", "date"]]
+
+
+def add_engagement(f: pd.DataFrame, acts: pd.DataFrame | None, cfg: dict, ref: pd.Series) -> pd.DataFrame:
+    """Count each activity type per person up to `ref` (their snapshot date), plus recency."""
+    if acts is None:
+        return f
+    feats = list(cfg["data"]["activity"]["types"])
+    window = int(cfg["data"]["activity"].get("recent_days", 90))
+    d = acts.merge(pd.DataFrame({"id": f["id"].values, "_row": f.index, "_ref": ref.values}), on="id")
+    d = d[d["date"] <= d["_ref"]]
+    recent = d[d["date"] > d["_ref"] - pd.Timedelta(days=window)]
+    for frame, suffix in [(d, ""), (recent, f"_{window}d")]:
+        counts = frame.groupby(["_row", "feature"]).size().unstack(fill_value=0)
+        for feat in feats:
+            f[feat + suffix] = counts[feat].reindex(f.index).fillna(0).astype(int) if feat in counts else 0
+    f["n_activities"] = f[feats].sum(axis=1)
+    last = d.groupby("_row")["date"].max().reindex(f.index)
+    f["days_since_last_activity"] = (ref - last).dt.days
+    f["active_last_30"] = (f["days_since_last_activity"] <= 30).astype(int)
+    return f
+
+
+def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None,
+                   activities: pd.DataFrame | None = None) -> pd.DataFrame:
     """Add model features as of a snapshot `cutoff_days` before each cohort's term start.
 
     Final outcomes (applied/admitted/enrolled) always use all data: they are the targets.
@@ -179,7 +227,7 @@ def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None) 
             if c in f:
                 f[c] = f[c].where(adm_o)
 
-    return f
+    return add_engagement(f, activities, cfg, cutoff if cutoff is not None else start)
 
 
 def stage_feature_lists(f: pd.DataFrame, stage_cfg: dict, cfg: dict) -> tuple[list, list, list, list]:
@@ -201,9 +249,9 @@ def stage_feature_lists(f: pd.DataFrame, stage_cfg: dict, cfg: dict) -> tuple[li
 LABELS = {
     "log_distance": "Distance from campus",
     "distance_miles": "Distance from campus",
-    "days_inquiry_before_term": "Inquired early",
-    "days_app_before_term": "Applied early",
-    "days_admit_before_term": "Admitted early",
+    "days_inquiry_before_term": "Days from inquiry to term start",
+    "days_app_before_term": "Days from application to term start",
+    "days_admit_before_term": "Days from admit to term start",
     "hs_gpa": "HS GPA",
     "test_score": "Test score",
     "test_missing": "No test score",
@@ -217,10 +265,22 @@ LABELS = {
     "need_award": "Need-based award",
     "net_price": "Net price",
     "first_source": "Source",
+    "n_email_opens": "Email opens",
+    "n_email_clicks": "Email clicks",
+    "n_web_visits": "Web visits",
+    "n_events": "Events attended",
+    "n_interactions": "Counselor interactions",
+    "n_portal_logins": "Portal logins",
+    "n_activities": "Total activities",
+    "days_since_last_activity": "Days since last activity",
+    "active_last_30": "Active in last 30 days",
     "denomination": "Affiliation",
     "intended_major": "Major",
 }
 
 
 def label(feature: str) -> str:
+    m = re.fullmatch(r"(.+)_(\d+)d", feature)
+    if m and m.group(1) in LABELS:
+        return f"{LABELS[m.group(1)]} (last {m.group(2)} days)"
     return LABELS.get(feature, re.sub(r"_", " ", feature).capitalize())

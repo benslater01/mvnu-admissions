@@ -1,7 +1,9 @@
-"""Generate synthetic CRM-style exports for testing the pipeline.
+"""Generate synthetic Slate-style exports for testing the pipeline.
 
-Not real students. Writes data/sample/history_fall{2024,2025,2026}.csv (completed cycles)
-and data/sample/current_fall2027.csv (cycle in progress as of --today).
+Not real students. Writes to data/sample/:
+  history_fall{2024,2025,2026}.csv    one row per person, completed cycles
+  current_fall2027.csv                cycle in progress as of --today
+  activity_fall{2024..2027}.csv       one row per engagement activity (id, type, date)
 """
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
     eth = rng.choice(["White", "Black", "Hispanic", "Two or more", "Asian", "Unknown"], n,
                      p=[0.72, 0.09, 0.07, 0.05, 0.02, 0.05])
     first_gen = (rng.random(n) < 0.32).astype(int)
+    eng = rng.normal(0, 1, n)  # unobserved interest; shows up only through engagement activity
 
     inq = pd.Series(term - pd.to_timedelta(rng.integers(120, 720, n), unit="D"))
     early = (term - inq).dt.days.values / 365
@@ -50,7 +53,7 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
     # inquiry -> application
     la = (-1.65 + 0.85 * naz + 0.3 * xian + 0.9 * athlete + 0.5 * legacy
           - 0.55 * np.log(dist / 60) + np.array(SOURCE_APP)[src_i] + 0.5 * (gpa - 3.35)
-          - 0.25 * (early - 1) + rng.normal(0, 0.4, n))
+          - 0.25 * (early - 1) + 0.7 * eng + rng.normal(0, 0.4, n))
     applied = rng.random(n) < sig(la)
     app = inq + pd.to_timedelta((rng.uniform(0.1, 0.9, n) * (term - inq).dt.days.values).astype(int), unit="D")
     app = app.where(applied)
@@ -64,7 +67,7 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
                                                                         p=[0.45, 0.2, 0.35]), None))
 
     # engagement and aid
-    visit_p = sig(-0.6 + 0.9 * naz + 0.7 * athlete - 0.45 * np.log(dist / 60) + 1.2 * applied)
+    visit_p = sig(-0.6 + 0.9 * naz + 0.7 * athlete - 0.45 * np.log(dist / 60) + 1.2 * applied + 0.5 * eng)
     visited = rng.random(n) < visit_p
     vdate = inq + pd.to_timedelta((rng.uniform(0.05, 0.98, n) * (term - inq).dt.days.values).astype(int), unit="D")
     vdate = vdate.where(visited)
@@ -72,17 +75,16 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
     fafsa = admitted & (rng.random(n) < 0.78)
     fdate = pd.Series(pd.Timestamp(f"{year - 1}-10-01") + pd.to_timedelta(rng.integers(0, 230, n), unit="D"))
     fdate = fdate.where(fafsa)
-    frank = np.where(fafsa, np.clip(rng.geometric(0.38, n) + (dist > 400) + (~naz & ~xian), 1, 10), np.nan)
-    merit = np.where(admitted, np.clip(6000 + 9000 * (gpa - 3.0) + rng.normal(0, 1500, n), 2000, 18000), np.nan).round(-2)
-    need = np.where(fafsa, np.clip(rng.normal(9000, 4500, n) + 3000 * first_gen, 0, 22000), np.nan).round(-2)
-    net = np.where(admitted, 47500 - merit - np.nan_to_num(need) - rng.normal(4000, 2000, n), np.nan).round(-2)
+    # aid exists in reality but isn't in Slate, so it only acts as unobserved noise here
+    merit = np.clip(6000 + 9000 * (gpa - 3.0) + rng.normal(0, 1500, n), 2000, 18000)
+    net = 47500 - merit - rng.normal(9000, 4500, n).clip(0) * (rng.random(n) < 0.78) - rng.normal(4000, 2000, n)
 
     # admit -> enroll (uses only what's known by Mar 1, plus noise standing in for unobserved stuff)
     v_by = visited & (vdate <= asof).values
     f_by = fafsa & (fdate <= asof).values
-    ly = (-1.05 + 1.25 * v_by + 0.75 * naz + 0.2 * xian + 0.95 * athlete + 0.35 * legacy + 0.45 * f_by
-          - 0.3 * np.nan_to_num(frank - 1) * f_by - 0.42 * np.log(dist / 60)
-          - 0.00006 * (np.nan_to_num(net) - 26000) - 0.35 * (gpa - 3.35) + rng.normal(0, 0.6, n))
+    ly = (-1.05 + 1.1 * v_by + 0.75 * naz + 0.2 * xian + 0.95 * athlete + 0.35 * legacy + 0.45 * f_by
+          - 0.42 * np.log(dist / 60) - 0.00006 * (net - 26000) - 0.35 * (gpa - 3.35)
+          + 0.8 * eng + rng.normal(0, 0.5, n))
     enrolled = admitted & (rng.random(n) < sig(ly))
     melt = rng.random(n) < 0.07
     deposited = enrolled | (admitted & melt & (rng.random(n) < 0.5))
@@ -100,10 +102,11 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
         "HS GPA": gpa, "Test Score (SAT equiv)": test, "Intended Major": major,
         "Religious Affiliation": denom, "Athletic Interest": np.where(athlete, "Y", "N"),
         "Legacy": np.where(legacy, "Y", "N"), "First Campus Visit Date": vdate, "Campus Visits": vcount,
-        "FAFSA Received Date": fdate, "FAFSA School Rank": frank, "Merit Award": merit,
-        "Need-Based Award": need, "Net Price": net, "Sex": sex, "Race/Ethnicity": eth,
+        "FAFSA Received Date": fdate, "Sex": sex, "Race/Ethnicity": eth,
         "First Generation": np.where(first_gen, "Y", "N"),
     })
+
+    acts = activities(df["Study ID"].values, inq, app, adm, term, eng, rng)
 
     if today is not None:  # an in-progress cycle: hide anything that hasn't happened yet
         df = df[df["Inquiry Date"] <= today].copy()
@@ -111,18 +114,54 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
             df.loc[df[c] > today, c] = pd.NaT
         no_app = df["Application Submitted Date"].isna()
         no_adm = df["Admit Date"].isna()
-        df.loc[no_adm, ["Merit Award", "Net Price"]] = np.nan
-        df.loc[df["FAFSA Received Date"].isna(), ["FAFSA School Rank", "Need-Based Award"]] = np.nan
         df.loc[no_app, "Application Status"] = None
         df.loc[~no_app & no_adm, "Application Status"] = "Pending"
         df.loc[~no_adm, "Application Status"] = "Admitted"
         df["Enrolled at Census"] = "N"
         df["Campus Visits"] = np.where(df["First Campus Visit Date"].notna(), df["Campus Visits"].clip(lower=1), 0)
 
+        acts = acts[(acts["Activity Date"] <= today) & acts["Study ID"].isin(df["Study ID"])]
+
     for c in df.columns:
         if "Date" in c:
             df[c] = df[c].dt.strftime("%m/%d/%Y")
-    return df
+    acts = acts.sort_values(["Study ID", "Activity Date"])
+    acts["Activity Date"] = acts["Activity Date"].dt.strftime("%m/%d/%Y")
+    return df, acts
+
+
+# monthly rate at average interest, and how strongly it tracks interest
+ACTIVITY = {
+    "Email Open": (0.9, 0.25),          # weak signal: privacy features auto-open mail
+    "Email Click": (0.18, 0.8),
+    "Web Visit": (0.3, 0.7),
+    "Event Attended": (0.03, 0.6),
+    "Counselor Interaction": (0.1, 0.5),
+    "Portal Login": (0.9, 0.7),         # applicants only
+}
+
+
+def activities(ids, inq, app, adm, term, eng, rng) -> pd.DataFrame:
+    rows = []
+    start = inq.values.astype("datetime64[D]").astype(np.int64)
+    app_d = app.values.astype("datetime64[D]")
+    end = np.int64(np.datetime64(term.date(), "D").astype(np.int64))
+    for kind, (rate, slope) in ACTIVITY.items():
+        if kind == "Portal Login":
+            ok = ~np.isnat(app_d)
+            s = np.where(ok, app_d.astype(np.int64), end)
+        else:
+            s = start
+        months = np.maximum(end - s, 0) / 30.4
+        boost = 1 + 0.6 * app.notna().values + 0.6 * adm.notna().values
+        k = rng.poisson(rate * months * np.exp(slope * eng) * boost / 2)
+        if kind == "Email Open":
+            k = k + rng.poisson(0.5 * months)
+        who = np.repeat(np.arange(len(ids)), k)
+        days = s[who] + (rng.random(len(who)) * (end - s[who])).astype(np.int64)
+        rows.append(pd.DataFrame({"Study ID": ids[who], "Activity Type": kind,
+                                  "Activity Date": pd.to_datetime(days, unit="D")}))
+    return pd.concat(rows, ignore_index=True)
 
 
 def main():
@@ -135,8 +174,12 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for year, n in [(2024, 5600), (2025, 5900), (2026, 6100)]:
-        cohort(year, n, rng).to_csv(out / f"history_fall{year}.csv", index=False)
-    cohort(2027, 6300, rng, today=pd.Timestamp(a.today)).to_csv(out / "current_fall2027.csv", index=False)
+        people, acts = cohort(year, n, rng)
+        people.to_csv(out / f"history_fall{year}.csv", index=False)
+        acts.to_csv(out / f"activity_fall{year}.csv", index=False)
+    people, acts = cohort(2027, 6300, rng, today=pd.Timestamp(a.today))
+    people.to_csv(out / "current_fall2027.csv", index=False)
+    acts.to_csv(out / "activity_fall2027.csv", index=False)
     print(f"Wrote sample files to {out}/")
 
 

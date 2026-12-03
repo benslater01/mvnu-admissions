@@ -10,9 +10,24 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from make_sample_data import cohort  # noqa: E402
-from scoring.data import build_features, canonicalize, load_config, stage_feature_lists  # noqa: E402
+from scoring.data import add_engagement, build_features, canonicalize, load_config, stage_feature_lists  # noqa: E402
 from scoring.modeling import tier, train_all  # noqa: E402
 from scoring.score import days_before_term, score  # noqa: E402
+from scoring.scorecard import apply_scorecard, build_scorecard  # noqa: E402
+
+
+def _clean(df):
+    return df.astype(str).replace({"nan": None, "NaT": None, "None": None})
+
+
+def _acts(raw):
+    a = raw.rename(columns={"Study ID": "id", "Activity Date": "date"})
+    a["date"] = pd.to_datetime(a["date"])
+    a["feature"] = a["Activity Type"].map({"Email Open": "n_email_opens", "Email Click": "n_email_clicks",
+                                           "Web Visit": "n_web_visits", "Event Attended": "n_events",
+                                           "Counselor Interaction": "n_interactions",
+                                           "Portal Login": "n_portal_logins"})
+    return a[["id", "feature", "date"]]
 
 
 @pytest.fixture(scope="module")
@@ -21,10 +36,16 @@ def cfg():
 
 
 @pytest.fixture(scope="module")
-def history(cfg):
+def sample(cfg):
     rng = np.random.default_rng(1)
-    raw = pd.concat([cohort(y, 2500, rng) for y in (2024, 2025, 2026)], ignore_index=True).astype(str)
-    return canonicalize(raw.replace({"nan": None, "NaT": None, "None": None}), cfg)
+    parts = [cohort(y, 2500, rng) for y in (2024, 2025, 2026)]
+    people = canonicalize(_clean(pd.concat([p for p, _ in parts], ignore_index=True)), cfg)
+    return people, _acts(pd.concat([a for _, a in parts], ignore_index=True))
+
+
+@pytest.fixture(scope="module")
+def history(sample):
+    return sample[0]
 
 
 def one_person(cfg, **overrides):
@@ -32,7 +53,7 @@ def one_person(cfg, **overrides):
            "Inquiry Date": "09/01/2025", "Application Submitted Date": "10/15/2025",
            "Admit Date": "02/10/2026", "Deposit Date": "04/01/2026", "Enrolled at Census": "Y",
            "First Campus Visit Date": "03/15/2026", "FAFSA Received Date": "01/05/2026",
-           "FAFSA School Rank": "2", "Merit Award": "$9,000", "Net Price": "24,000", "State": "OH"}
+           "State": "OH"}
     row.update(overrides)
     return canonicalize(pd.DataFrame([row]), cfg)
 
@@ -44,7 +65,7 @@ def test_snapshot_hides_future_events(cfg):
     f = build_features(df, cfg, cutoff_days=days).iloc[0]
     assert f["pop_app_to_admit"] == 1 and f["pop_admit_to_enroll"] == 0
     assert f["visited"] == 0 and f["fafsa_filed"] == 0
-    assert pd.isna(f["merit_award"]) and pd.isna(f["days_admit_before_term"])
+    assert pd.isna(f["days_admit_before_term"])
     # outcomes are still the final truth (they're the targets)
     assert f["admitted"] == 1 and f["enrolled"] == 1
 
@@ -54,7 +75,7 @@ def test_snapshot_after_events(cfg):
     days = days_before_term(pd.Timestamp("2026-03-20"), 2026, cfg)
     f = build_features(df, cfg, cutoff_days=days).iloc[0]
     assert f["pop_admit_to_enroll"] == 1 and f["pop_deposited"] == 0
-    assert f["visited"] == 1 and f["fafsa_filed"] == 1 and f["merit_award"] == 9000
+    assert f["visited"] == 1 and f["fafsa_filed"] == 1
 
 
 def test_enrolled_implies_admitted_and_applied(cfg):
@@ -87,6 +108,41 @@ def test_tiers_are_ordered():
     assert list(tier(p, [0.8, 0.6, 0.4, 0.2], list("ABCDE"))) == list("ABCDE")
 
 
+def test_activity_counts_respect_snapshot_and_window(cfg):
+    f = pd.DataFrame({"id": ["A"]})
+    acts = pd.DataFrame({"id": ["A"] * 4, "feature": ["n_email_clicks"] * 3 + ["n_events"],
+                         "date": pd.to_datetime(["2025-06-01", "2025-11-20", "2025-12-15", "2025-11-25"])})
+    out = add_engagement(f, acts, cfg, pd.Series([pd.Timestamp("2025-12-01")])).iloc[0]
+    assert out["n_email_clicks"] == 2          # Dec 15 hasn't happened yet
+    assert out["n_email_clicks_90d"] == 1      # June is outside the 90-day window
+    assert out["n_events"] == 1 and out["days_since_last_activity"] == 6 and out["active_last_30"] == 1
+
+
+def test_scorecard_points_are_sane(cfg, sample):
+    people, acts = sample
+    card_cfg = cfg["scorecard"]
+    for stage in cfg["stages"]:
+        card = build_scorecard(people, cfg, stage, acts)
+        assert card is not None
+        t = pd.DataFrame(card["table"])
+        assert (t["points"] >= 0).all()
+        assert t.groupby("feature")["points"].max().sum() <= card_cfg["max_points"] + len(card["features"])
+        for feat in set(card_cfg["never_negative"]) & set(card["features"]):
+            pts = t[(t["feature"] == feat) & ~t["band"].isin(["Missing", "No activity yet"])]["points"].tolist()
+            if card["features"][feat] == "binary":
+                assert pts[0] >= pts[1], feat     # Yes >= No
+            else:
+                assert pts == sorted(pts), feat   # more activity never loses points
+        assert not set(card["features"]) & set(card_cfg["drop"])
+
+        f = build_features(people, cfg, cutoff_days=200, activities=acts)
+        pop = f[f[f"pop_{stage}"] == 1].reset_index(drop=True)
+        check = apply_scorecard(pop, card, cfg)
+        pts_cols = [c for c in check.columns if c.endswith(" pts")]
+        assert (check["total_points"] == check[pts_cols].sum(axis=1)).all()
+        assert set(check["tier"]) <= set("ABCDE")
+
+
 def test_end_to_end(cfg, history):
     as_of = pd.Timestamp("2027-01-15")
     days = days_before_term(as_of, 2027, cfg)
@@ -99,7 +155,7 @@ def test_end_to_end(cfg, history):
     assert abs(bt["projected"] - bt["actual"]) / bt["actual"] < 0.2
 
     rng = np.random.default_rng(2)
-    live = cohort(2027, 2500, rng, today=as_of).astype(str).replace({"nan": None, "NaT": None, "None": None})
+    live = _clean(cohort(2027, 2500, rng, today=as_of)[0])
     scored, summary = score(canonicalize(live, cfg), bundle, cfg, as_of)
     assert scored["p_next_step"].between(0, 1).all()
     assert (scored["p_enroll"] <= scored["p_next_step"] + 1e-9).all()
