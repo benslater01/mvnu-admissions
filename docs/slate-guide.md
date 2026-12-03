@@ -6,63 +6,21 @@ descriptions, not exact Slate labels.
 
 ## 1. Exports
 
-Pull once for Fall 2024, 2025 and 2026 (finished cycles) and once for Fall 2027 (in progress).
-Traditional first-year only. Include everyone who inquired, not just applicants.
+The exact queries and column names are in [slate-query-spec.md](slate-query-spec.md): one people
+query (one row per student) and one query per engagement activity type (one row per activity).
+Pull once now for Fall 2024–2027.
 
-### A. People export: one row per student per entry term
-
-| Column | What it is |
-|---|---|
-| Study ID | Random ID (see section 2). Not the Slate ID or student ID |
-| Entry Term | e.g. "Fall 2025" |
-| Student Type | First-year / transfer, so the filter can keep first-years |
-| Inquiry Date | Usually the record's created date |
-| First Source | Origin source |
-| Application Submitted Date | |
-| Application Status | Including denied / withdrawn / incomplete-closed |
-| Admit Date | Admit decision release date |
-| Deposit Date | |
-| Enrolled at Census | Y/N. Usually comes back from the registrar; needed for past cohorts |
-| First Campus Visit Date, Campus Visits | Attended, not just registered |
-| HS GPA, Test Score (SAT equiv) | Blank test score is fine (test-optional) |
-| Intended Major, Religious Affiliation | |
-| Athletic Interest, Legacy | Y/N |
-| State, Distance (mi) or Zip | Distance from campus if you can calculate it; otherwise 5-digit zip |
-| FAFSA Received Date | Optional. Skip if Slate doesn't have it |
-| Sex, Race/Ethnicity, First Generation | Optional. Used only to check accuracy across groups, never as inputs |
-
-**Not needed:** aid amounts, names, emails, phones, addresses, dates of birth.
-
-### B. Activity export: one row per engagement activity
-
-Three columns: `Study ID`, `Activity Type`, `Activity Date`. Most likely this is several Slate
-queries (one per source), each with a literal column for the type, stacked together or saved as
-separate files:
-
-| Activity Type value | Source |
-|---|---|
-| Email Click | Deliver message link clicks |
-| Email Open | Deliver opens (used by the Python models only; not in the scorecard) |
-| Web Visit | Pings / tracked web visits |
-| Event Attended | Event or form registrations marked attended (excluding the campus visit if it's already in A) |
-| Counselor Interaction | Interactions: calls, texts answered, meetings |
-| Portal Login | Applicant status portal logins |
-
-Dates are the whole point here: the model rebuilds what each student had done by a given day.
-If a source can't give per-activity dates, leave it out rather than sending lifetime counts.
-To rename or add types, edit `data.activity.types` in `config/config.yaml`.
-
-### Ongoing: monthly snapshot
-
-Schedule the people export for the live cycle monthly, saved somewhere MVNU-controlled. Fields
-that get overwritten (GPA, major, status) are captured as they were, and next year's model gets
-true point-in-time history.
+**Ongoing:** schedule the people query for the live cycle monthly, saved somewhere MVNU-controlled.
+Fields that get overwritten (GPA, major, status) are captured as they were, and next year's model
+gets true point-in-time history.
 
 ## 2. Privacy setup
 
-1. In Slate, generate a random Study ID per person (or have someone outside admissions do it)
-   and keep the Study ID ↔ Slate ID key **inside Slate or a restricted MVNU location only**.
-2. Export with Study ID only. Drop every direct identifier.
+1. Export with the Slate ID; `scripts/prepare_exports.py` replaces it with a random Study ID on an
+   MVNU machine and writes the Study ID ↔ Slate ID key to a restricted location you choose,
+   outside the project folder.
+2. Don't export names, contact details, addresses, birth dates or aid (the spec lists them). The
+   prep script also drops anything that looks like an identifier, converts zip to miles and drops zip.
 3. Run the pipeline on an MVNU-managed computer. Data stays in `data/raw/`, which git ignores.
 4. Scores come back keyed by Study ID; the admin maps them back using the key.
 5. Clear the project with the registrar (FERPA) and IT/data governance before the first pull.

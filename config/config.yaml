@@ -14,7 +14,7 @@ institution:
 
 data:
   files:
-    - data/sample/history_*.csv  # globs; .csv or .xlsx
+    - data/sample/history_*.csv  # real data: data/raw/people_history.csv (from scripts/prepare_exports.py)
   # canonical name: header in your export
   column_map:
     id: Study ID                 # random ID, not the Slate or SIS ID (see README)
@@ -50,7 +50,7 @@ data:
   # interactions, portal logins) each with a literal "Activity Type" column.
   activity:
     files:
-      - data/sample/activity_*.csv
+      - data/sample/activity_*.csv  # real data: data/raw/activity.csv
     column_map:
       id: Study ID
       type: Activity Type

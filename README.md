@@ -33,14 +33,20 @@ No financial aid data is used; Slate doesn't have it.
 
 ## Running it
 
-Put exports in `data/raw/` (gitignored: **never commit student records**), point `data.files` and `data.activity.files` in `config/config.yaml` at them, and match `column_map` to your headers. Then:
+Export from Slate as described in [docs/slate-query-spec.md](docs/slate-query-spec.md), then de-identify on an MVNU machine (writes to `data/raw/`, which is gitignored: **never commit student records**):
+
+```bash
+python scripts/prepare_exports.py --people people.csv --activity act_*.csv --current-term "Fall 2027" --zip-centroids 2023_Gaz_zcta_national.txt --key-out /secure/location/study_id_key.csv
+```
+
+Point `data.files` at `data/raw/people_history.csv` and `data.activity.files` at `data/raw/activity.csv` in `config/config.yaml`. Then:
 
 ```bash
 pip install -r requirements.txt
 ```
 
 ```bash
-python -m scoring run --as-of 2026-12-03 --input data/raw/current_fall2027.csv --activity data/raw/activity_fall2027.csv
+python -m scoring run --input data/raw/people_current.csv --activity data/raw/activity.csv
 ```
 
 Outputs land in `outputs/` (gitignored):
@@ -75,7 +81,9 @@ python -m pytest -q
 
 ```
 config/config.yaml           column mapping, activity types, stages, scorecard bands
-docs/slate-guide.md          exports, privacy, building and checking the scorecard in Slate
+docs/slate-query-spec.md     exactly what to export from Slate
+docs/slate-guide.md          privacy, building and checking the scorecard in Slate
+scripts/prepare_exports.py   de-identifies raw Slate exports (random IDs, zip to miles)
 scoring/data.py              loading, snapshot features, engagement counts
 scoring/modeling.py          stage models, holdout validation, backtest, reason codes
 scoring/scorecard.py         points scorecards for Slate

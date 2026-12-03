@@ -162,3 +162,34 @@ def test_end_to_end(cfg, history):
     assert scored["id"].is_unique
     assert set(scored["tier"]) <= set("ABCDE")
     assert summary["projected_enroll"].sum() > 0
+
+
+def test_prepare_exports_deidentifies(tmp_path):
+    from prepare_exports import PII, main
+    for col in ["First Name", "Email", "Mobile Phone", "Home Address", "City", "Date of Birth", "Parent 1 Email"]:
+        assert PII.search(col), col
+    for col in ["Race/Ethnicity", "Intended Major", "First Source", "Legacy", "Entry Term"]:
+        assert not PII.search(col), col
+
+    pd.DataFrame({"Slate ID": ["a", "b", "c"], "Email": ["x@y"] * 3, "Entry Term": ["Fall 2025", "Fall 2025", "Fall 2026"],
+                  "Inquiry Date": ["01/01/2025"] * 3, "Enrolled at Census": ["Y", "N", ""],
+                  "Zip": ["43050", "90210", ""]}).to_csv(tmp_path / "people.csv", index=False)
+    pd.DataFrame({"Slate ID": ["a", "zzz"], "Activity Type": ["Email Click"] * 2,
+                  "Activity Date": ["02/01/2025"] * 2}).to_csv(tmp_path / "act.csv", index=False)
+    (tmp_path / "gaz.txt").write_text("GEOID\tINTPTLAT\tINTPTLONG   \n43050\t40.39\t-82.48\n90210\t34.10\t-118.41\n")
+    out, key = tmp_path / "out", tmp_path / "secure" / "key.csv"
+    main(["--people", str(tmp_path / "people.csv"), "--activity", str(tmp_path / "act.csv"), "--current-term", "Fall 2026",
+          "--zip-centroids", str(tmp_path / "gaz.txt"), "--key-out", str(key), "--out", str(out)])
+
+    hist, cur = pd.read_csv(out / "people_history.csv"), pd.read_csv(out / "people_current.csv")
+    acts = pd.read_csv(out / "activity.csv")
+    assert len(hist) == 2 and len(cur) == 1
+    assert not {"Slate ID", "Email", "Zip"} & set(hist.columns)
+    assert hist["Distance (mi)"].iloc[0] < 5 and hist["Distance (mi)"].iloc[1] > 1500
+    assert len(acts) == 1 and acts["Study ID"].iloc[0] == hist["Study ID"].iloc[0]   # unknown id dropped
+    k = pd.read_csv(key)
+    assert dict(zip(k["Slate ID"], k["Study ID"]))["a"] == hist["Study ID"].iloc[0]
+
+    with pytest.raises(SystemExit):   # key may not live inside the project
+        main(["--people", str(tmp_path / "people.csv"), "--current-term", "Fall 2026",
+              "--key-out", str(ROOT / "key.csv"), "--out", str(out)])
