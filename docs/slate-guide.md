@@ -98,7 +98,7 @@ quintiles of past students, so roughly 20% of a typical pool lands in each.
 
 ### Check the build before anyone uses it
 
-`python -m scoring score` also writes `outputs/slate_scorecard_check.csv`: every scored student's
+`python -m scoring score` also writes `outputs/slate_scorecard_check_<stage>.csv`: every scored student's
 band and points per feature, plus total and tier, as Python calculates them. Pick ~50 Study IDs
 across stages, compare with what Slate shows, and fix any row that doesn't match exactly.
 Mismatches are almost always band edges (≥ vs >) or date windows.

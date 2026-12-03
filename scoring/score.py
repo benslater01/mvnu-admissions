@@ -64,7 +64,7 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp,
     n_dep = int(f["pop_deposited"].sum())
     extra = [{"current_stage": "Deposited", "people": n_dep,
               "projected_enroll": n_dep * bundle["deposit_show_rate"]},
-             {"current_stage": "Not in funnel yet (historical avg)", "people": np.nan,
+             {"current_stage": "Not in funnel yet (estimated)", "people": np.nan,
               "projected_enroll": bundle["late_enroll_ratio"] * int(f["in_funnel"].sum())}]
     summary = pd.concat([summary, pd.DataFrame(extra)], ignore_index=True).round(1)
     order = {"Admit": 0, "Applicant": 1, "Inquiry": 2}

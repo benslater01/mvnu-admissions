@@ -86,13 +86,12 @@ def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp, activity_path
     scored.to_csv(out / "scored_current_cycle.csv", index=False)
     # Scorecard points per person, to check a Slate build matches Python
     from .data import build_features
-    from .score import STAGE_NAMES
     f = build_features(base, cfg, cutoff_days=days_before_term(as_of, int(base["entry_year"].iloc[0]), cfg),
                        activities=acts)
-    parts = [apply_scorecard(f[f[f"pop_{st}"] == 1].reset_index(drop=True), card, cfg).assign(stage=STAGE_NAMES[st])
-             for st, card in bundle.get("scorecards", {}).items() if card is not None]
-    if parts:
-        pd.concat(parts, ignore_index=True).to_csv(out / "slate_scorecard_check.csv", index=False)
+    for st, card in bundle.get("scorecards", {}).items():
+        if card is not None:
+            pop = f[f[f"pop_{st}"] == 1].reset_index(drop=True)
+            apply_scorecard(pop, card, cfg).to_csv(out / f"slate_scorecard_check_{st}.csv", index=False)
     summary.to_csv(out / "class_projection.csv", index=False)
     print(summary.to_string(index=False))
     print(f"\nProjected incoming class: {summary['projected_enroll'].sum():.0f}")
