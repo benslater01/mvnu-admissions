@@ -1,0 +1,226 @@
+"""Load exports, map columns to canonical names, and engineer features."""
+from __future__ import annotations
+
+import glob
+import re
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+DATE_COLS = ["inquiry_date", "app_date", "admit_date", "deposit_date", "first_visit_date", "fafsa_date"]
+NUMERIC_COLS = ["distance_miles", "latitude", "longitude", "hs_gpa", "test_score", "visit_count",
+                "fafsa_rank", "merit_award", "need_award", "net_price"]
+BOOL_COLS = ["enrolled", "athlete", "legacy", "first_gen"]
+TRUE_VALUES = {"y", "yes", "true", "t", "1", "1.0", "x"}
+
+
+def load_config(path: str | Path) -> dict:
+    with open(path) as f:
+        cfg = yaml.safe_load(f)
+    cfg["_root"] = str(Path(path).resolve().parent.parent)
+    return cfg
+
+
+def _read_one(path: str) -> pd.DataFrame:
+    if path.lower().endswith((".xlsx", ".xls")):
+        return pd.read_excel(path, dtype=str)
+    return pd.read_csv(path, dtype=str, keep_default_na=True)
+
+
+def read_files(patterns: list[str], root: str = ".") -> pd.DataFrame:
+    paths: list[str] = []
+    for pat in patterns:
+        full = pat if Path(pat).is_absolute() else str(Path(root) / pat)
+        paths.extend(sorted(glob.glob(full)))
+    if not paths:
+        raise FileNotFoundError(f"No data files matched {patterns}")
+    return pd.concat([_read_one(p) for p in paths], ignore_index=True)
+
+
+def _to_bool(s: pd.Series) -> pd.Series:
+    return s.fillna("").astype(str).str.strip().str.lower().isin(TRUE_VALUES).astype(int)
+
+
+def _to_number(s: pd.Series) -> pd.Series:
+    return pd.to_numeric(s.astype(str).str.replace(r"[$,\s]", "", regex=True), errors="coerce")
+
+
+def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """Rename export headers to canonical names and coerce types."""
+    cmap = cfg["data"]["column_map"]
+    lower_headers = {c.strip().lower(): c for c in raw.columns}
+    out = pd.DataFrame(index=raw.index)
+    missing = []
+    for canon, header in cmap.items():
+        src = lower_headers.get(str(header).strip().lower())
+        if src is None:
+            missing.append(canon)
+            continue
+        out[canon] = raw[src]
+    if "id" not in out or "entry_term" not in out:
+        raise ValueError("column_map must resolve at least 'id' and 'entry_term'")
+
+    for c in DATE_COLS:
+        if c in out:
+            out[c] = pd.to_datetime(out[c], errors="coerce")
+    for c in NUMERIC_COLS:
+        if c in out:
+            out[c] = _to_number(out[c])
+    for c in BOOL_COLS:
+        if c in out:
+            out[c] = _to_bool(out[c])
+    for c in ["first_source", "state", "intended_major", "denomination", "app_status",
+              "student_type", "gender", "ethnicity"]:
+        if c in out:
+            out[c] = out[c].astype("string").str.strip().replace("", pd.NA)
+
+    out["entry_year"] = out["entry_term"].astype(str).str.extract(r"((?:19|20)\d{2})")[0].astype(float)
+    if out["entry_year"].isna().any():
+        bad = out.loc[out["entry_year"].isna(), "entry_term"].unique()[:5]
+        raise ValueError(f"Couldn't find a 4-digit year in entry_term values like {list(bad)}")
+    out["entry_year"] = out["entry_year"].astype(int)
+
+    filt = cfg["data"].get("population_filter") or {}
+    for col, allowed in filt.items():
+        if col in out:
+            allowed_l = {a.lower() for a in allowed}
+            out = out[out[col].fillna("").str.lower().isin(allowed_l)]
+
+    out.attrs["missing_columns"] = missing
+    return out.reset_index(drop=True)
+
+
+def _haversine_miles(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = map(np.radians, (lat1, lon1, lat2, lon2))
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 3958.8 * 2 * np.arcsin(np.sqrt(a))
+
+
+def term_start(years: pd.Series, cfg: dict) -> pd.Series:
+    return pd.to_datetime(years.astype(int).astype(str) + "-" + cfg["institution"].get("term_start", "08-20"))
+
+
+def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None) -> pd.DataFrame:
+    """Add model features as of a snapshot `cutoff_days` before each cohort's term start.
+
+    Final outcomes (applied/admitted/enrolled) always use all data: they are the targets.
+    Everything used as an input, and which stage a person sits in, uses only what had
+    happened by the snapshot. That keeps training identical to scoring on the same day
+    of a live cycle. cutoff_days=None means no snapshot (every event counts).
+    """
+    f = df.copy()
+    inst = cfg["institution"]
+    start = term_start(f["entry_year"], cfg)
+    cutoff = start - pd.to_timedelta(cutoff_days, unit="D") if cutoff_days is not None else None
+
+    def by_cutoff(col):
+        if col not in f:
+            return pd.Series(False, index=f.index)
+        ok = f[col].notna()
+        return ok & (f[col] <= cutoff) if cutoff is not None else ok
+
+    # final outcomes (targets). Enrolling implies admit implies application.
+    if "enrolled" not in f:
+        f["enrolled"] = 0
+    ever = lambda col: f[col].notna().astype(int) if col in f else 0
+    f["admitted"] = ever("admit_date") | f["enrolled"]
+    f["applied"] = ever("app_date") | f["admitted"]
+    f["inquired"] = f["inquiry_date"].notna().astype(int) if "inquiry_date" in f else 1
+
+    # funnel position at the snapshot
+    dep_o = by_cutoff("deposit_date")
+    adm_o = by_cutoff("admit_date") | dep_o
+    app_o = by_cutoff("app_date") | adm_o
+    inq_o = by_cutoff("inquiry_date") if "inquiry_date" in f else pd.Series(True, index=f.index)
+    if cutoff is None:  # no snapshot: everyone who ever reached a stage
+        f["pop_inquiry_to_app"] = f["inquired"]
+        f["pop_app_to_admit"] = f["applied"]
+        f["pop_admit_to_enroll"] = f["admitted"]
+        f["pop_deposited"] = 0
+    else:
+        f["pop_inquiry_to_app"] = (inq_o & ~app_o).astype(int)
+        f["pop_app_to_admit"] = (app_o & ~adm_o).astype(int)
+        f["pop_admit_to_enroll"] = (adm_o & ~dep_o).astype(int)
+        f["pop_deposited"] = dep_o.astype(int)
+    f["in_funnel"] = (inq_o | app_o).astype(int)
+
+    # geography
+    if "distance_miles" not in f and {"latitude", "longitude"} <= set(f.columns):
+        f["distance_miles"] = _haversine_miles(f["latitude"], f["longitude"], inst["campus_lat"], inst["campus_lon"])
+    if "distance_miles" in f:
+        f["log_distance"] = np.log1p(f["distance_miles"].clip(lower=0))
+    if "state" in f:
+        f["in_state"] = (f["state"].fillna("").str.upper() == inst["home_state"].upper()).astype(int)
+
+    # timing (only for events that had happened)
+    for date_col, feat, seen in [("inquiry_date", "days_inquiry_before_term", inq_o),
+                                 ("app_date", "days_app_before_term", app_o),
+                                 ("admit_date", "days_admit_before_term", adm_o)]:
+        if date_col in f:
+            f[feat] = (start - f[date_col]).dt.days.where(seen)
+
+    if "test_score" in f:
+        f["test_missing"] = f["test_score"].isna().astype(int)
+
+    # engagement and aid, gated to the snapshot
+    if "first_visit_date" in f:
+        f["visited"] = by_cutoff("first_visit_date").astype(int)
+    elif "visit_count" in f:
+        f["visited"] = (f["visit_count"].fillna(0) > 0).astype(int)
+    if "fafsa_date" in f:
+        f["fafsa_filed"] = by_cutoff("fafsa_date").astype(int)
+        for c in ["fafsa_rank", "need_award"]:
+            if c in f:
+                f[c] = f[c].where(f["fafsa_filed"] == 1)
+    if cutoff is not None:
+        for c in ["merit_award", "net_price"]:
+            if c in f:
+                f[c] = f[c].where(adm_o)
+
+    return f
+
+
+def stage_feature_lists(f: pd.DataFrame, stage_cfg: dict, cfg: dict) -> tuple[list, list, list, list]:
+    """Return (numeric, binary, categorical, dropped) keeping only usable columns."""
+    never = set(cfg.get("never_features", []))
+    keep, dropped = {}, []
+    for kind in ["numeric", "binary", "categorical"]:
+        keep[kind] = []
+        for c in stage_cfg.get(kind, []):
+            if c in never:
+                raise ValueError(f"'{c}' is in never_features and can't be a model input")
+            if c not in f or f[c].isna().all() or f[c].nunique(dropna=True) < 2:
+                dropped.append(c)
+            else:
+                keep[kind].append(c)
+    return keep["numeric"], keep["binary"], keep["categorical"], dropped
+
+
+LABELS = {
+    "log_distance": "Distance from campus",
+    "distance_miles": "Distance from campus",
+    "days_inquiry_before_term": "Inquired early",
+    "days_app_before_term": "Applied early",
+    "days_admit_before_term": "Admitted early",
+    "hs_gpa": "HS GPA",
+    "test_score": "Test score",
+    "test_missing": "No test score",
+    "in_state": "Ohio resident",
+    "athlete": "Athletic interest",
+    "legacy": "Legacy",
+    "visited": "Visited campus",
+    "fafsa_filed": "FAFSA filed",
+    "fafsa_rank": "FAFSA school rank (1 = top)",
+    "merit_award": "Merit award",
+    "need_award": "Need-based award",
+    "net_price": "Net price",
+    "first_source": "Source",
+    "denomination": "Affiliation",
+    "intended_major": "Major",
+}
+
+
+def label(feature: str) -> str:
+    return LABELS.get(feature, re.sub(r"_", " ", feature).capitalize())

@@ -1,0 +1,101 @@
+"""CLI.
+
+  python -m scoring train --as-of 2026-12-03                 # fit models for this point in the cycle
+  python -m scoring score --as-of 2026-12-03 --input FILE    # score the live cycle, project the class
+  python -m scoring run   --as-of 2026-12-03 --input FILE    # both
+
+--as-of defaults to today. Models are fit on where past cohorts stood the same number of days
+before term start, so retrain whenever you score at a meaningfully different point (monthly is fine).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import joblib
+import pandas as pd
+
+from .data import canonicalize, load_config, read_files, term_start
+from .modeling import train_all
+from .report import render
+from .score import days_before_term, score
+
+
+def _out_dir(cfg) -> Path:
+    d = Path(cfg["_root"]) / cfg.get("output", {}).get("dir", "outputs")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _entry_year_for(as_of: pd.Timestamp, cfg: dict) -> int:
+    """The fall cohort being recruited on a given date."""
+    this_fall = term_start(pd.Series([as_of.year]), cfg).iloc[0]
+    return as_of.year if as_of < this_fall else as_of.year + 1
+
+
+def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
+    cfg = load_config(cfg_path)
+    base = canonicalize(read_files(cfg["data"]["files"], cfg["_root"]), cfg)
+    if base.attrs.get("missing_columns"):
+        print(f"Not in export (related features skipped): {', '.join(base.attrs['missing_columns'])}")
+    entry = _entry_year_for(as_of, cfg)
+    cutoff = days_before_term(as_of, entry, cfg)
+    print(f"Loaded {len(base):,} records, cohorts {sorted(int(y) for y in base['entry_year'].unique())}. "
+          f"Snapshot: {cutoff} days before term (as of {as_of:%b %-d} for Fall {entry}).")
+
+    bundle = train_all(base, cfg, cutoff)
+    for s in bundle["stages"].values():
+        h = s["holdout"]
+        print(f"  {s['label']:<28} n={h['n']:>5}  AUC={h['auc']:.3f}  predicted {h['predicted_total']:.0f} "
+              f"vs actual {h['actual_total']}  [{s['chosen']}]")
+    if "backtest" in bundle:
+        b = bundle["backtest"]
+        print(f"  Backtest: projected Fall {b['year']} class {b['projected']:.0f} vs actual {b['actual']}")
+
+    bundle["as_of"] = as_of.strftime("%Y-%m-%d")
+    bundle["sample_data"] = any("sample" in p for p in cfg["data"]["files"])
+    out = _out_dir(cfg)
+    joblib.dump(bundle, out / "model_bundle.joblib")
+    (out / "model_report.html").write_text(render(bundle, cfg))
+    metrics = {k: {"label": v["label"], "chosen": v["chosen"], "validation": v["validation"],
+                   **{m: v["holdout"][m] for m in ["n", "auc", "log_loss", "brier", "predicted_total", "actual_total"]}}
+               for k, v in bundle["stages"].items()}
+    metrics["backtest"] = bundle.get("backtest")
+    (out / "model_metrics.json").write_text(json.dumps(metrics, indent=2))
+    print(f"Wrote {out / 'model_report.html'}")
+    return bundle
+
+
+def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp):
+    cfg = load_config(cfg_path)
+    out = _out_dir(cfg)
+    bundle = joblib.load(out / "model_bundle.joblib")
+    base = canonicalize(read_files([str(Path(input_path).resolve())]), cfg)
+    scored, summary = score(base, bundle, cfg, as_of)
+    scored.to_csv(out / "scored_current_cycle.csv", index=False)
+    summary.to_csv(out / "class_projection.csv", index=False)
+    print(summary.to_string(index=False))
+    print(f"\nProjected incoming class: {summary['projected_enroll'].sum():.0f}")
+    print(f"Wrote {out / 'scored_current_cycle.csv'} and {out / 'class_projection.csv'}")
+    return scored, summary
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="python -m scoring")
+    ap.add_argument("command", choices=["train", "score", "run"])
+    ap.add_argument("--config", default="config/config.yaml")
+    ap.add_argument("--input", help="current-cycle export to score")
+    ap.add_argument("--as-of", default=None, help="YYYY-MM-DD, default today")
+    a = ap.parse_args()
+    as_of = pd.Timestamp(a.as_of) if a.as_of else pd.Timestamp.today().normalize()
+    if a.command in ("score", "run") and not a.input:
+        ap.error(f"{a.command} needs --input")
+    if a.command in ("train", "run"):
+        train(a.config, as_of)
+    if a.command in ("score", "run"):
+        run_score(a.config, a.input, as_of)
+
+
+if __name__ == "__main__":
+    main()

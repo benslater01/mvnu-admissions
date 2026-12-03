@@ -1,0 +1,71 @@
+"""Score the current cycle with trained stage models and project the incoming class."""
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pandas as pd
+
+from .data import build_features, term_start
+from .modeling import _X, reason_codes, tier
+
+STAGE_ORDER = ["inquiry_to_app", "app_to_admit", "admit_to_enroll"]
+STAGE_NAMES = {"inquiry_to_app": "Inquiry", "app_to_admit": "Applicant", "admit_to_enroll": "Admit"}
+
+
+def days_before_term(as_of: pd.Timestamp, entry_year: int, cfg: dict) -> int:
+    return int((term_start(pd.Series([entry_year]), cfg).iloc[0] - as_of).days)
+
+
+def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
+    years = base["entry_year"].unique()
+    if len(years) != 1:
+        raise ValueError(f"Score one entry cohort at a time; found {sorted(years)}")
+    days = days_before_term(as_of, int(years[0]), cfg)
+    if abs(days - bundle["cutoff_days"]) > 14:
+        warnings.warn(f"Models were trained for {bundle['cutoff_days']} days before term, but this file is "
+                      f"{days} days out. Retrain with --as-of {as_of:%Y-%m-%d} for calibrated numbers.")
+
+    stages = bundle["stages"]
+    f = build_features(base, cfg, cutoff_days=days)
+    closed = {s.lower() for s in cfg["data"].get("closed_statuses", [])}
+    if "app_status" in f:
+        f.loc[f["app_status"].fillna("").str.lower().isin(closed), [f"pop_{s}" for s in STAGE_ORDER]] = 0
+    labels = cfg.get("model", {}).get("tiers", list("ABCDE"))
+
+    out = []
+    for s in STAGE_ORDER:
+        sub = f[f[f"pop_{s}"] == 1].reset_index(drop=True)
+        if s not in stages or sub.empty:
+            continue
+        m = stages[s]
+        num, binary, cat = (m["features"][k] for k in ("numeric", "binary", "categorical"))
+        X = _X(sub, num, binary, cat)
+        p_next = m["model"].predict_proba(X)[:, 1]
+        pos, neg = reason_codes(m["lr"], X, num, binary, cat, m["lr_ref_mean"])
+        out.append(pd.DataFrame({
+            "id": sub["id"],
+            "current_stage": STAGE_NAMES[s],
+            "next_step": m["label"],
+            "p_next_step": p_next.round(4),
+            "p_enroll": (p_next * m["enroll_given_next"]).round(4),
+            "stage_score": np.round(p_next * 100).astype(int),
+            "tier": tier(p_next, m["tier_cuts"], labels),
+            "helping": pos,
+            "hurting": neg,
+        }))
+    scored = pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["id", "current_stage", "p_next_step", "p_enroll"])
+
+    summary = (scored.groupby("current_stage")
+               .agg(people=("id", "size"), projected_next_step=("p_next_step", "sum"),
+                    projected_enroll=("p_enroll", "sum"))
+               .reindex(list(STAGE_NAMES.values())).dropna(how="all").reset_index())
+    n_dep = int(f["pop_deposited"].sum())
+    extra = [{"current_stage": "Deposited", "people": n_dep,
+              "projected_enroll": n_dep * bundle["deposit_show_rate"]},
+             {"current_stage": "Not in funnel yet (historical avg)", "people": np.nan,
+              "projected_enroll": bundle["not_yet_in_funnel"]}]
+    summary = pd.concat([summary, pd.DataFrame(extra)], ignore_index=True).round(1)
+    order = {"Admit": 0, "Applicant": 1, "Inquiry": 2}
+    scored = scored.sort_values(["current_stage", "p_next_step"], key=lambda c: c.map(order) if c.name == "current_stage" else -c)
+    return scored, summary

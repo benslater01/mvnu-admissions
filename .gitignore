@@ -1,0 +1,7 @@
+# Real student data never goes in git (FERPA). Drop exports in data/raw/.
+data/raw/*
+!data/raw/.gitkeep
+outputs/
+__pycache__/
+*.pyc
+.pytest_cache/

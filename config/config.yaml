@@ -1,0 +1,98 @@
+# MVNU enrollment prediction config.
+# To switch from sample data to your real exports:
+#   1. Put the files in data/raw/ (gitignored, never committed)
+#   2. Point data.files at them
+#   3. Fix column_map so each canonical name points at your export's header
+#      (any column you don't have, delete the line; the model drops that feature)
+
+institution:
+  name: Mount Vernon Nazarene University
+  home_state: OH
+  campus_lat: 40.3934
+  campus_lon: -82.4857
+  term_start: "08-20"          # MM-DD the fall term starts, used for timing features
+
+data:
+  files:
+    - data/sample/history_*.csv  # globs; .csv or .xlsx
+  # canonical name: header in your export
+  column_map:
+    id: Person ID
+    entry_term: Entry Term
+    inquiry_date: Inquiry Date
+    app_date: Application Submitted Date
+    admit_date: Admit Date
+    deposit_date: Deposit Date
+    enrolled: Enrolled at Census
+    app_status: Application Status
+    first_source: First Source
+    state: State
+    zip: Zip
+    distance_miles: Distance (mi)
+    latitude: Latitude
+    longitude: Longitude
+    hs_gpa: HS GPA
+    test_score: Test Score (SAT equiv)
+    intended_major: Intended Major
+    denomination: Religious Affiliation
+    athlete: Athletic Interest
+    legacy: Legacy
+    first_visit_date: First Campus Visit Date
+    visit_count: Campus Visits
+    fafsa_date: FAFSA Received Date
+    fafsa_rank: FAFSA School Rank
+    merit_award: Merit Award
+    need_award: Need-Based Award
+    net_price: Net Price
+    student_type: Student Type
+    gender: Sex
+    ethnicity: Race/Ethnicity
+    first_gen: First Generation
+
+  # Keep only this population (matched against student_type, case-insensitive). Remove to keep all.
+  population_filter:
+    student_type: [First-Year, Freshman, FTIC, First Time]
+
+  # app_status values meaning the application is closed without admit (excluded from scoring)
+  closed_statuses: [Denied, Withdrawn, Cancelled, Incomplete-Closed]
+
+# Fields that must never be model inputs. Deposit/housing/orientation happen
+# after the decision we're predicting (leakage). Demographics are reported
+# for fairness checks only.
+never_features: [deposit_date, gender, ethnicity, first_gen, id, zip]
+fairness_groups: [gender, ethnicity, first_gen]
+
+# Each stage model is trained on people who were AT that stage on the same day of
+# past cycles (the --as-of date, measured in days before term start). Visits, FAFSA,
+# aid and application status only count if they had happened by that day. So a
+# December score is learned from December snapshots, not end-of-season data.
+stages:
+  inquiry_to_app:
+    label: Inquiry to Application
+    target: applied
+    numeric: [log_distance, days_inquiry_before_term, hs_gpa, test_score]
+    binary: [in_state, athlete, legacy, visited]
+    categorical: [first_source, denomination, intended_major]
+
+  app_to_admit:
+    label: Application to Admit
+    target: admitted
+    numeric: [hs_gpa, test_score, log_distance, days_app_before_term]
+    binary: [in_state, athlete, legacy, test_missing, visited]
+    categorical: [first_source, denomination]
+
+  admit_to_enroll:
+    label: Admit to Enroll (yield)
+    target: enrolled
+    numeric: [log_distance, hs_gpa, merit_award, need_award, net_price, fafsa_rank, days_admit_before_term]
+    binary: [in_state, athlete, legacy, visited, fafsa_filed]
+    categorical: [denomination, first_source, intended_major]
+
+model:
+  candidates: [logistic, gbm]
+  selection_metric: log_loss       # lower is better; rewards calibrated probabilities
+  min_category_count: 25           # rarer categories fold into "infrequent"
+  tiers: [A, B, C, D, E]           # quintiles of the stage score, A = highest
+
+output:
+  dir: outputs
