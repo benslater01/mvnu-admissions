@@ -91,7 +91,7 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
     ddate = ddate.where(deposited)
 
     df = pd.DataFrame({
-        "Person ID": [f"S{year}{i:05d}" for i in range(n)],
+        "Study ID": [f"S{year}{i:05d}" for i in range(n)],
         "Entry Term": f"Fall {year}",
         "Student Type": "First-Year",
         "Inquiry Date": inq, "Application Submitted Date": app, "Admit Date": adm, "Deposit Date": ddate,

@@ -17,7 +17,7 @@ data:
     - data/sample/history_*.csv  # globs; .csv or .xlsx
   # canonical name: header in your export
   column_map:
-    id: Person ID
+    id: Study ID                 # random ID, not the Slate or SIS ID (see README)
     entry_term: Entry Term
     inquiry_date: Inquiry Date
     app_date: Application Submitted Date
@@ -40,7 +40,6 @@ data:
     first_visit_date: First Campus Visit Date
     visit_count: Campus Visits
     fafsa_date: FAFSA Received Date
-    fafsa_rank: FAFSA School Rank
     merit_award: Merit Award
     need_award: Need-Based Award
     net_price: Net Price
@@ -84,7 +83,7 @@ stages:
   admit_to_enroll:
     label: Admit to Enroll (yield)
     target: enrolled
-    numeric: [log_distance, hs_gpa, merit_award, need_award, net_price, fafsa_rank, days_admit_before_term]
+    numeric: [log_distance, hs_gpa, merit_award, need_award, net_price, days_admit_before_term]
     binary: [in_state, athlete, legacy, visited, fafsa_filed]
     categorical: [denomination, first_source, intended_major]
 

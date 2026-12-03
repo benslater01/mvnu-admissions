@@ -28,7 +28,7 @@ def history(cfg):
 
 
 def one_person(cfg, **overrides):
-    row = {"Person ID": "X1", "Entry Term": "Fall 2026", "Student Type": "First-Year",
+    row = {"Study ID": "X1", "Entry Term": "Fall 2026", "Student Type": "First-Year",
            "Inquiry Date": "09/01/2025", "Application Submitted Date": "10/15/2025",
            "Admit Date": "02/10/2026", "Deposit Date": "04/01/2026", "Enrolled at Census": "Y",
            "First Campus Visit Date": "03/15/2026", "FAFSA Received Date": "01/05/2026",
@@ -44,7 +44,7 @@ def test_snapshot_hides_future_events(cfg):
     f = build_features(df, cfg, cutoff_days=days).iloc[0]
     assert f["pop_app_to_admit"] == 1 and f["pop_admit_to_enroll"] == 0
     assert f["visited"] == 0 and f["fafsa_filed"] == 0
-    assert pd.isna(f["merit_award"]) and pd.isna(f["fafsa_rank"]) and pd.isna(f["days_admit_before_term"])
+    assert pd.isna(f["merit_award"]) and pd.isna(f["days_admit_before_term"])
     # outcomes are still the final truth (they're the targets)
     assert f["admitted"] == 1 and f["enrolled"] == 1
 
@@ -64,15 +64,15 @@ def test_enrolled_implies_admitted_and_applied(cfg):
 
 
 def test_column_map_is_case_insensitive_and_tolerates_missing(cfg):
-    raw = pd.DataFrame([{"person id": "A", "ENTRY TERM": "Fall 2025", "student type": "First-Year"}])
+    raw = pd.DataFrame([{"study id": "A", "ENTRY TERM": "Fall 2025", "student type": "First-Year"}])
     df = canonicalize(raw, cfg)
     assert df.loc[0, "entry_year"] == 2025
     assert "hs_gpa" in df.attrs["missing_columns"]
 
 
 def test_population_filter_drops_transfers(cfg):
-    raw = pd.DataFrame([{"Person ID": "A", "Entry Term": "Fall 2025", "Student Type": "Transfer"},
-                        {"Person ID": "B", "Entry Term": "Fall 2025", "Student Type": "first-year"}])
+    raw = pd.DataFrame([{"Study ID": "A", "Entry Term": "Fall 2025", "Student Type": "Transfer"},
+                        {"Study ID": "B", "Entry Term": "Fall 2025", "Student Type": "first-year"}])
     assert canonicalize(raw, cfg)["id"].tolist() == ["B"]
 
 
