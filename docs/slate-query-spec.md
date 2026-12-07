@@ -40,9 +40,9 @@ term and the earliest date.
 | FAFSA Received Date | Blank if not received | FAFSA filed, as of each snapshot |
 
 **Who enrolled.** The model learns from who actually showed up, so it needs that for 2024–2026.
-It looks for, in order: an `Enrolled at Census` Y/N column; an Application Status of Enrolled,
-Matriculated or Registered (`data.enrolled_statuses` in the config); otherwise a deposit, which
-ignores summer melt. The prep script prints enrolled counts per class so you can check which one
+It uses Application Status = Enrolled (`data.enrolled_statuses` in the config). An
+`Enrolled at Census` Y/N column would take priority if one were added; with neither, it falls back
+to deposits, which ignores summer melt. The prep script prints enrolled counts per class so you can check which one
 it used.
 
 **Visits.** Visited Campus? has no date, so it can't be lined up with a point in the cycle. The
@@ -61,8 +61,8 @@ activity with its date, not a total.
 | Email Open | Each email opened | Email opens (projection only, not the Slate score) |
 | Web Ping | Each tracked status page visit (pings) | Status page visits |
 | Event Attended | Each event attended, of any type | Events attended |
-| Phone Calls | Phone call interactions (all types) | Phone calls |
-| SMS Messages | SMS interactions (OpenPhone and Slate Texting; counselor interactions only, not CVisit or ADM General) | Text messages |
+| Phone Calls | Phone call interactions, excluding left voicemail and number disconnected | Phone calls |
+| SMS Messages | SMS interactions from OpenPhone and Slate Texting; student interactions only, not messages created internally (OpenPhone texting codes matter here) | Text messages |
 
 ## Don't export
 

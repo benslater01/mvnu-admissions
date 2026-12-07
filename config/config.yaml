@@ -44,7 +44,7 @@ data:
 
   # Who counts as enrolled. Uses the Enrolled at Census column if the export has one;
   # otherwise any Application Status below; otherwise a deposit (ignores summer melt).
-  enrolled_statuses: [Enrolled, Matriculated, Registered]
+  enrolled_statuses: [Enrolled]   # MVNU's Slate status for students who enrolled
 
   # Engagement: one export (or several) with one row per activity. In Slate this is
   # typically a query per source (message opens/clicks, event attendance, pings,
