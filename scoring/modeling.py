@@ -13,7 +13,7 @@ from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from .data import build_features, label, stage_feature_lists
+from .data import add_feeder, build_features, label, stage_feature_lists
 
 
 def _preprocessor(num, binary, cat, min_count):
@@ -190,12 +190,18 @@ def reason_codes(lr_model, X, num, binary, cat, ref_mean, n_pos=3, n_neg=2):
 
 # ---------- stage training ----------
 
-def train_stage(f: pd.DataFrame, name: str, stage_cfg: dict, cfg: dict) -> dict:
-    """Fit one stage on people sitting at that stage at the snapshot; validate on the latest cohort."""
+def train_stage(f: pd.DataFrame, name: str, stage_cfg: dict, cfg: dict, f_val: pd.DataFrame | None = None) -> dict:
+    """Fit one stage on people sitting at that stage at the snapshot; validate on the latest cohort.
+
+    `f_val` is the same people with history-based features (feeder school) rebuilt from the
+    training years only, so the holdout year never informs its own test.
+    """
     pop = f[f[f"pop_{name}"] == 1].reset_index(drop=True)
     y = pop[stage_cfg["target"]].astype(int).values
     num, binary, cat, dropped = stage_feature_lists(pop, stage_cfg, cfg)
     X = _X(pop, num, binary, cat)
+    pop_val = f_val[f_val[f"pop_{name}"] == 1].reset_index(drop=True) if f_val is not None else pop
+    Xv = _X(pop_val, num, binary, cat)
     mcfg = cfg.get("model", {})
     min_count = mcfg.get("min_category_count", 25)
 
@@ -210,8 +216,8 @@ def train_stage(f: pd.DataFrame, name: str, stage_cfg: dict, cfg: dict) -> dict:
 
     results = {}
     for kind in mcfg.get("candidates", ["logistic"]):
-        m = _fit(kind, X[~test_mask], y[~test_mask], num, binary, cat, min_count)
-        p = m.predict_proba(X[test_mask])[:, 1]
+        m = _fit(kind, Xv[~test_mask], y[~test_mask], num, binary, cat, min_count)
+        p = m.predict_proba(Xv[test_mask])[:, 1]
         results[kind] = {"metrics": evaluate(y[test_mask], p), "p_test": p}
 
     metric = mcfg.get("selection_metric", "log_loss")
@@ -255,9 +261,11 @@ def train_stage(f: pd.DataFrame, name: str, stage_cfg: dict, cfg: dict) -> dict:
 
 
 def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.DataFrame | None = None) -> dict:
-    f = build_features(base, cfg, cutoff_days=cutoff_days, activities=activities)
-    years = sorted(int(v) for v in f["entry_year"].unique())
-    stages = {name: train_stage(f, name, scfg, cfg) for name, scfg in cfg["stages"].items()}
+    years = sorted(int(v) for v in base["entry_year"].unique())
+    f = build_features(add_feeder(base), cfg, cutoff_days=cutoff_days, activities=activities)
+    f_val = (build_features(add_feeder(base, years[:-1]), cfg, cutoff_days=cutoff_days, activities=activities)
+             if len(years) >= 2 else None)
+    stages = {name: train_stage(f, name, scfg, cfg, f_val) for name, scfg in cfg["stages"].items()}
 
     def show_rate(mask):
         d = f[mask & (f["pop_deposited"] == 1)]

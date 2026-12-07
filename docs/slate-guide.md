@@ -45,7 +45,10 @@ For each feature:
    "50 to under 100" (lower bound included, upper excluded). "Missing" / "No score" /
    "No activity yet" are the blank-value bands. Categories not listed get the "Other" row,
    or 0 if there's no Other row.
-3. **Add up the points** for the scorecard matching the record's stage, and store the total
+3. **Feeder school index** needs one lookup: `outputs/slate_feeder_schools.csv` gives each HS CEEB
+   code's index (1.0 = a school whose students enroll at the average rate). Load it into Slate
+   (a lookup table or a field on the school record), and give blank or unlisted codes 1.0.
+4. **Add up the points** for the scorecard matching the record's stage, and store the total
    (0–100) and tier in a field counselors can see, filter on and put in queries.
 
 Whether that's done as rules, query formula exports feeding a scheduled upload, or something

@@ -1,4 +1,4 @@
-"""Generate synthetic Slate-style exports for testing the pipeline.
+"""Generate synthetic Slate-style exports (already de-identified, as prepare_exports.py writes them) for testing the pipeline.
 
 Not real students. Writes to data/sample/:
   history_fall{2024,2025,2026}.csv    one row per person, completed cycles
@@ -23,6 +23,14 @@ MAJOR_P = [0.17, 0.13, 0.11, 0.06, 0.09, 0.07, 0.06, 0.12, 0.05, 0.07, 0.04, 0.0
 OTHER_STATES = ["PA", "MI", "IN", "WV", "KY", "NY", "IL", "FL", "TX", "VA", "NC", "CA"]
 
 
+# High schools are shared across cohorts; some send MVNU students year after year.
+_school_rng = np.random.default_rng(123)
+SCHOOLS = np.array([f"36{i:04d}" for i in _school_rng.choice(9999, 350, replace=False)])
+SCHOOL_W = _school_rng.lognormal(0, 1.1, 350)
+SCHOOL_W /= SCHOOL_W.sum()
+SCHOOL_EFF = _school_rng.normal(0, 0.6, 350)
+
+
 def sig(x):
     return 1 / (1 + np.exp(-x))
 
@@ -45,6 +53,10 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
     eth = rng.choice(["White", "Black", "Hispanic", "Two or more", "Asian", "Unknown"], n,
                      p=[0.72, 0.09, 0.07, 0.05, 0.02, 0.05])
     first_gen = (rng.random(n) < 0.32).astype(int)
+    ccp = (rng.random(n) < 0.18).astype(int)
+    pastor = (rng.random(n) < np.where(naz, 0.12, 0.01)).astype(int)
+    sch = rng.choice(len(SCHOOLS), n, p=SCHOOL_W)
+    s_eff = SCHOOL_EFF[sch]
     eng = rng.normal(0, 1, n)  # unobserved interest; shows up only through engagement activity
 
     inq = pd.Series(term - pd.to_timedelta(rng.integers(120, 720, n), unit="D"))
@@ -53,7 +65,7 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
     # inquiry -> application
     la = (-1.65 + 0.85 * naz + 0.3 * xian + 0.9 * athlete + 0.5 * legacy
           - 0.55 * np.log(dist / 60) + np.array(SOURCE_APP)[src_i] + 0.5 * (gpa - 3.35)
-          - 0.25 * (early - 1) + 0.7 * eng + rng.normal(0, 0.4, n))
+          - 0.25 * (early - 1) + 0.4 * ccp + 0.3 * pastor + 0.5 * s_eff + 0.7 * eng + rng.normal(0, 0.4, n))
     applied = rng.random(n) < sig(la)
     app = inq + pd.to_timedelta((rng.uniform(0.1, 0.9, n) * (term - inq).dt.days.values).astype(int), unit="D")
     app = app.where(applied)
@@ -84,41 +96,45 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
     f_by = fafsa & (fdate <= asof).values
     ly = (-1.05 + 1.1 * v_by + 0.75 * naz + 0.2 * xian + 0.95 * athlete + 0.35 * legacy + 0.45 * f_by
           - 0.42 * np.log(dist / 60) - 0.00006 * (net - 26000) - 0.35 * (gpa - 3.35)
-          + 0.8 * eng + rng.normal(0, 0.5, n))
+          + 0.2 * ccp + 0.4 * pastor + 0.6 * s_eff + 0.8 * eng + rng.normal(0, 0.5, n))
     enrolled = admitted & (rng.random(n) < sig(ly))
     melt = rng.random(n) < 0.07
     deposited = enrolled | (admitted & melt & (rng.random(n) < 0.5))
     enrolled = enrolled & ~(melt & enrolled & (rng.random(n) < 0.6))
     ddate = adm + pd.to_timedelta(rng.integers(10, 120, n), unit="D")
     ddate = ddate.where(deposited)
+    status = np.where(enrolled, "Enrolled", np.where(deposited, "Withdrawn", status))
+    yn = lambda v: np.where(v, "Y", "N")
+    vflag = yn(visited | (rng.random(n) < 0.03))  # a few "visited" with no date, as in real exports
 
     df = pd.DataFrame({
         "Study ID": [f"S{year}{i:05d}" for i in range(n)],
         "Entry Term": f"Fall {year}",
-        "Student Type": "First-Year",
-        "Inquiry Date": inq, "Application Submitted Date": app, "Admit Date": adm, "Deposit Date": ddate,
-        "Application Status": status, "Enrolled at Census": np.where(enrolled, "Y", "N"),
-        "First Source": np.array(SOURCES)[src_i], "State": state, "Distance (mi)": dist.round(1),
-        "HS GPA": gpa, "Test Score (SAT equiv)": test, "Intended Major": major,
-        "Religious Affiliation": denom, "Athletic Interest": np.where(athlete, "Y", "N"),
-        "Legacy": np.where(legacy, "Y", "N"), "First Campus Visit Date": vdate, "Campus Visits": vcount,
-        "FAFSA Received Date": fdate, "Sex": sex, "Race/Ethnicity": eth,
-        "First Generation": np.where(first_gen, "Y", "N"),
+        "Admit Type": "FTF",
+        "Trad Origin Source": np.array(SOURCES)[src_i],
+        "Origin Source Date": inq, "Application Submitted Date": app, "Application Status": status,
+        "Admit Date": adm, "Deposit Date": ddate,
+        "Visited Campus?": vflag, "Visit Date (if applicable)": vdate,
+        "HS CEEB Code": SCHOOLS[sch], "HS GPA": gpa, "Intended Major": major,
+        "Tagged Athlete?": yn(athlete), "Tagged Nazarene?": yn(naz), "CCP App Exists": yn(ccp),
+        "TEMPAS Alumni?": yn(legacy), "TEMPAS Pastor?": yn(pastor),
+        "State": state, "Distance (mi)": dist.round(1), "FAFSA Received Date": fdate,
     })
 
     acts = activities(df["Study ID"].values, inq, app, adm, term, eng, rng)
 
     if today is not None:  # an in-progress cycle: hide anything that hasn't happened yet
-        df = df[df["Inquiry Date"] <= today].copy()
-        for c in ["Application Submitted Date", "Admit Date", "Deposit Date", "First Campus Visit Date", "FAFSA Received Date"]:
+        df = df[df["Origin Source Date"] <= today].copy()
+        for c in ["Application Submitted Date", "Admit Date", "Deposit Date", "Visit Date (if applicable)",
+                  "FAFSA Received Date"]:
             df.loc[df[c] > today, c] = pd.NaT
         no_app = df["Application Submitted Date"].isna()
         no_adm = df["Admit Date"].isna()
         df.loc[no_app, "Application Status"] = None
         df.loc[~no_app & no_adm, "Application Status"] = "Pending"
         df.loc[~no_adm, "Application Status"] = "Admitted"
-        df["Enrolled at Census"] = "N"
-        df["Campus Visits"] = np.where(df["First Campus Visit Date"].notna(), df["Campus Visits"].clip(lower=1), 0)
+        df.loc[df["Deposit Date"].notna(), "Application Status"] = "Deposited"
+        df["Visited Campus?"] = np.where(df["Visit Date (if applicable)"].notna(), "Y", "N")
 
         acts = acts[(acts["Activity Date"] <= today) & acts["Study ID"].isin(df["Study ID"])]
 
@@ -134,10 +150,10 @@ def cohort(year: int, n: int, rng, today: pd.Timestamp | None = None) -> pd.Data
 ACTIVITY = {
     "Email Open": (0.9, 0.25),          # weak signal: privacy features auto-open mail
     "Email Click": (0.18, 0.8),
-    "Web Visit": (0.3, 0.7),
+    "Web Ping": (0.9, 0.7),             # status page visits: applicants only
     "Event Attended": (0.03, 0.6),
-    "Counselor Interaction": (0.1, 0.5),
-    "Portal Login": (0.9, 0.7),         # applicants only
+    "Phone Calls": (0.06, 0.4),
+    "SMS Messages": (0.08, 0.5),
 }
 
 
@@ -147,7 +163,7 @@ def activities(ids, inq, app, adm, term, eng, rng) -> pd.DataFrame:
     app_d = app.values.astype("datetime64[D]")
     end = np.int64(np.datetime64(term.date(), "D").astype(np.int64))
     for kind, (rate, slope) in ACTIVITY.items():
-        if kind == "Portal Login":
+        if kind == "Web Ping":
             ok = ~np.isnat(app_d)
             s = np.where(ok, app_d.astype(np.int64), end)
         else:

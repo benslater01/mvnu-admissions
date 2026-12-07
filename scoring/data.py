@@ -12,7 +12,8 @@ import yaml
 DATE_COLS = ["inquiry_date", "app_date", "admit_date", "deposit_date", "first_visit_date", "fafsa_date"]
 NUMERIC_COLS = ["distance_miles", "latitude", "longitude", "hs_gpa", "test_score", "visit_count",
                 "fafsa_rank", "merit_award", "need_award", "net_price"]
-BOOL_COLS = ["enrolled", "athlete", "legacy", "first_gen"]
+BOOL_COLS = ["enrolled", "athlete", "legacy", "first_gen", "nazarene", "ccp", "tempas_alumni",
+             "tempas_pastor", "visited_flag"]
 TRUE_VALUES = {"y", "yes", "true", "t", "1", "1.0", "x"}
 
 
@@ -54,7 +55,9 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     out = pd.DataFrame(index=raw.index)
     missing = []
     for canon, header in cmap.items():
-        src = lower_headers.get(str(header).strip().lower())
+        options = header if isinstance(header, list) else [header]  # alternate spellings allowed
+        src = next((lower_headers[h.strip().lower()] for h in map(str, options)
+                    if h.strip().lower() in lower_headers), None)
         if src is None:
             missing.append(canon)
             continue
@@ -72,7 +75,7 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         if c in out:
             out[c] = _to_bool(out[c])
     for c in ["first_source", "state", "intended_major", "denomination", "app_status",
-              "student_type", "gender", "ethnicity"]:
+              "student_type", "gender", "ethnicity", "hs_ceeb"]:
         if c in out:
             out[c] = out[c].astype("string").str.strip().replace("", pd.NA)
 
@@ -88,8 +91,81 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
             allowed_l = {a.lower() for a in allowed}
             out = out[out[col].fillna("").str.lower().isin(allowed_l)]
 
-    out.attrs["missing_columns"] = missing
-    return out.reset_index(drop=True)
+    out = out.reset_index(drop=True)
+    out.attrs["enrolled_source"] = "census flag"
+    if "enrolled" not in out:
+        out = _derive_enrolled(out, cfg)
+    out.attrs["missing_columns"] = [m for m in missing if m != "enrolled"]
+    return out
+
+
+def _derive_enrolled(out: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """No census column: use Application Status values like 'Enrolled', else deposits."""
+    statuses = {s.lower() for s in cfg["data"].get("enrolled_statuses", [])}
+    status = out["app_status"].fillna("").str.lower() if "app_status" in out else pd.Series("", index=out.index)
+    if status.isin(statuses).any():
+        out["enrolled"] = status.isin(statuses).astype(int)
+        out.attrs["enrolled_source"] = "application status"
+    elif "deposit_date" in out:
+        out["enrolled"] = out["deposit_date"].notna().astype(int)
+        out.attrs["enrolled_source"] = "deposit (no census or enrolled status found; summer melt is ignored)"
+    else:
+        out["enrolled"] = 0
+        out.attrs["enrolled_source"] = "none"
+    return out
+
+
+FEEDER_PRIOR = 20  # students; small schools are pulled toward average until they have this many
+
+
+def _school_index(enrolled: pd.Series, n: pd.Series, overall: float) -> pd.Series:
+    """Shrunken enrollment rate divided by the overall rate: 1.0 = an average school."""
+    if overall <= 0:
+        return pd.Series(1.0, index=n.index)
+    return ((enrolled + FEEDER_PRIOR * overall) / (n + FEEDER_PRIOR) / overall).round(2)
+
+
+def add_feeder(base: pd.DataFrame, source_years=None, lookup: dict | None = None) -> pd.DataFrame:
+    """Feeder-school index from HS CEEB code: how often that school's students enroll here.
+
+    Uses other years only, so a student's own class never feeds their own score. Rows outside
+    the source years (e.g. the live cycle) use every source year, or the saved `lookup`.
+    Unknown or blank codes get 1.0 (average).
+    """
+    if "hs_ceeb" not in base:
+        return base
+    b = base.copy()
+    code = b["hs_ceeb"].fillna("").astype(str).str.strip()
+    if lookup is not None:
+        b["feeder_index"] = code.map(lookup).fillna(1.0)
+        return b
+    years = sorted(source_years if source_years is not None else b["entry_year"].unique())
+    in_src = b["entry_year"].isin(years)
+    src = b[in_src]
+    enr = src.groupby([code[src.index], "entry_year"])["enrolled"].agg(["sum", "size"])
+    tot = enr.groupby(level=0).sum()
+    key = list(zip(code, b["entry_year"]))
+    own_e = pd.Series([enr["sum"].get(k, 0) if s_ else 0 for k, s_ in zip(key, in_src)], index=b.index)
+    own_n = pd.Series([enr["size"].get(k, 0) if s_ else 0 for k, s_ in zip(key, in_src)], index=b.index)
+    e = code.map(tot["sum"]).fillna(0) - own_e
+    n = code.map(tot["size"]).fillna(0) - own_n
+    # the yardstick (overall rate) also leaves out the student's own year
+    yr = src.groupby("entry_year")["enrolled"].agg(["sum", "size"])
+    ye = b["entry_year"].map(yr["sum"]).fillna(0).where(in_src, 0)
+    yn = b["entry_year"].map(yr["size"]).fillna(0).where(in_src, 0)
+    overall = ((yr["sum"].sum() - ye) / (yr["size"].sum() - yn).clip(lower=1)).replace(0, np.nan)
+    idx = ((e + FEEDER_PRIOR * overall) / (n + FEEDER_PRIOR) / overall).round(2).fillna(1.0)
+    b["feeder_index"] = idx.where(code != "", 1.0)
+    return b
+
+
+def feeder_lookup(base: pd.DataFrame) -> dict:
+    """CEEB -> feeder index across all finished cohorts, for scoring the live cycle and for Slate."""
+    if "hs_ceeb" not in base:
+        return {}
+    code = base["hs_ceeb"].fillna("").astype(str).str.strip()
+    g = base[code != ""].groupby(code[code != ""])["enrolled"].agg(["sum", "size"])
+    return _school_index(g["sum"], g["size"], float(base["enrolled"].mean())).to_dict()
 
 
 def _haversine_miles(lat1, lon1, lat2, lon2):
@@ -215,6 +291,8 @@ def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None,
     # engagement and aid, gated to the snapshot
     if "first_visit_date" in f:
         f["visited"] = by_cutoff("first_visit_date").astype(int)
+    elif "visited_flag" in f:  # no date, so it can't be time-gated
+        f["visited"] = f["visited_flag"].astype(int)
     elif "visit_count" in f:
         f["visited"] = (f["visit_count"].fillna(0) > 0).astype(int)
     if "fafsa_date" in f:
@@ -265,6 +343,14 @@ LABELS = {
     "need_award": "Need-based award",
     "net_price": "Net price",
     "first_source": "Source",
+    "nazarene": "Tagged Nazarene",
+    "ccp": "CCP application",
+    "tempas_alumni": "TEMPAS alumni",
+    "tempas_pastor": "TEMPAS pastor",
+    "feeder_index": "Feeder school index (1.0 = average)",
+    "n_status_visits": "Status page visits",
+    "n_calls": "Phone calls",
+    "n_texts": "Text messages",
     "n_email_opens": "Email opens",
     "n_email_clicks": "Email clicks",
     "n_web_visits": "Web visits",

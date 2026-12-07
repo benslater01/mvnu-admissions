@@ -32,8 +32,20 @@ ROOT = Path(__file__).resolve().parents[1]
 CAMPUS = (40.3934, -82.4857)  # Mount Vernon, OH
 PII = re.compile(r"\bname\b|e-?mail|phone|mobile|\bcell\b|address|street|\bcity\b|birth|\bdob\b|\bssn\b|"
                  r"social security|parent|guardian", re.I)
-REQUIRED_PEOPLE = ["Entry Term", "Inquiry Date", "Enrolled at Census"]
 REQUIRED_ACTIVITY = ["Activity Type", "Activity Date"]
+
+
+def headers_from_config(path: Path) -> dict:
+    """Canonical name -> list of accepted export headers, from config/config.yaml."""
+    import yaml
+    cfg = yaml.safe_load(open(path))
+    cmap = {k: (v if isinstance(v, list) else [v]) for k, v in cfg["data"]["column_map"].items()}
+    return {"map": cmap, "enrolled_statuses": [s.lower() for s in cfg["data"].get("enrolled_statuses", [])]}
+
+
+def find(df: pd.DataFrame, options: list) -> str | None:
+    cols = {c.lower(): c for c in df.columns}
+    return next((cols[o.lower()] for o in options if o.lower() in cols), None)
 
 
 def read(path: str) -> pd.DataFrame:
@@ -79,17 +91,25 @@ def main(argv=None):
     ap.add_argument("--zip-centroids", help="Census ZCTA gazetteer file; without it, distance is left out")
     ap.add_argument("--key-out", required=True, help="where to save Study ID <-> Slate ID (outside this repo)")
     ap.add_argument("--out", default=str(ROOT / "data" / "raw"))
+    ap.add_argument("--config", default=str(ROOT / "config" / "config.yaml"))
     a = ap.parse_args(argv)
 
     key_path = Path(a.key_out).expanduser().resolve()
     if ROOT in key_path.parents:
         sys.exit("--key-out must be outside the project folder, so the key can never be committed or shared with the data.")
 
+    h = headers_from_config(Path(a.config))
     print("People export")
     people = read(a.people)
-    missing = [c for c in [a.id_column] + REQUIRED_PEOPLE if c not in people.columns]
+    term_col, inq_col = find(people, h["map"]["entry_term"]), find(people, h["map"]["inquiry_date"])
+    missing = [n for n, c in [(a.id_column, a.id_column if a.id_column in people.columns else None),
+                              (h["map"]["entry_term"][0], term_col), (h["map"]["inquiry_date"][0], inq_col)] if c is None]
     if missing:
         sys.exit(f"People export is missing {missing}. Columns found: {list(people.columns)}")
+    absent = [v[0] for k, v in h["map"].items()
+              if k not in ("id", "distance_miles", "enrolled") and find(people, v) is None]
+    if absent:
+        print(f"  not in export (those features will be skipped): {absent}")
     people = drop_pii(people, {a.id_column}, "people")
 
     ids = people[a.id_column].dropna().unique()
@@ -105,13 +125,29 @@ def main(argv=None):
             print("  no --zip-centroids given: distance from campus will be left out of the model")
         people = people.drop(columns=[zip_col])
 
-    current = people["Entry Term"].str.strip().str.lower() == a.current_term.strip().lower()
+    flag_col, date_col = find(people, h["map"].get("visited_flag", [])), find(people, h["map"].get("first_visit_date", []))
+    if flag_col and date_col:
+        no_date = (people[flag_col].fillna("").str.strip().str.upper().isin(["Y", "YES"]) & people[date_col].isna()).sum()
+        if no_date:
+            print(f"  {no_date:,} students say they visited but have no visit date; they'll count as not visited")
+
+    current = people[term_col].str.strip().str.lower() == a.current_term.strip().lower()
     if not current.any():
-        print(f"  warning: no rows have Entry Term '{a.current_term}'")
+        print(f"  warning: no rows have {term_col} '{a.current_term}'")
     hist = people[~current]
-    enrolled = hist["Enrolled at Census"].fillna("").str.strip().str.upper().isin(["Y", "YES", "TRUE", "1"])
-    by_term = enrolled.groupby(hist["Entry Term"]).agg(["size", "sum"])
-    print("  finished cohorts (people / enrolled):")
+    census = find(hist, h["map"].get("enrolled", []))
+    status = find(hist, h["map"].get("app_status", []))
+    deposit = find(hist, h["map"].get("deposit_date", []))
+    if census:
+        enrolled, source = hist[census].fillna("").str.strip().str.upper().isin(["Y", "YES", "TRUE", "1"]), census
+    elif status and hist[status].fillna("").str.strip().str.lower().isin(h["enrolled_statuses"]).any():
+        enrolled, source = hist[status].fillna("").str.strip().str.lower().isin(h["enrolled_statuses"]), f"{status} values"
+    elif deposit:
+        enrolled, source = hist[deposit].notna(), f"{deposit} (no enrolled status found; melt ignored)"
+    else:
+        sys.exit("Can't tell who enrolled: no census column, no 'Enrolled' application status, no deposit date.")
+    by_term = enrolled.groupby(hist[term_col]).agg(["size", "sum"])
+    print(f"  finished cohorts (people / enrolled), enrollment from {source}:")
     for term, (n, e) in by_term.iterrows():
         flag = "  <- no enrollments: is census data missing?" if e == 0 else ""
         print(f"    {term}: {n:,} / {e:,}{flag}")

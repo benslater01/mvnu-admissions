@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from .data import build_features, term_start
+from .data import add_feeder, build_features, term_start
 from .modeling import _X, reason_codes, tier
 
 STAGE_ORDER = ["inquiry_to_app", "app_to_admit", "admit_to_enroll"]
@@ -28,6 +28,8 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp,
                       f"{days} days out. Retrain with --as-of {as_of:%Y-%m-%d} for calibrated numbers.")
 
     stages = bundle["stages"]
+    if "feeder_index" not in base:
+        base = add_feeder(base, lookup=bundle.get("feeder_lookup", {}))
     f = build_features(base, cfg, cutoff_days=days, activities=activities)
     closed = {s.lower() for s in cfg["data"].get("closed_statuses", [])}
     if "app_status" in f:

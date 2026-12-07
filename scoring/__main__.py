@@ -16,7 +16,7 @@ from pathlib import Path
 import joblib
 import pandas as pd
 
-from .data import canonicalize, load_activities, load_config, read_files, term_start
+from .data import add_feeder, canonicalize, feeder_lookup, load_activities, load_config, read_files, term_start
 from .modeling import train_all
 from .report import render
 from .scorecard import apply_scorecard, build_scorecard, table_frame
@@ -40,6 +40,10 @@ def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
     base = canonicalize(read_files(cfg["data"]["files"], cfg["_root"]), cfg)
     if base.attrs.get("missing_columns"):
         print(f"Not in export (related features skipped): {', '.join(base.attrs['missing_columns'])}")
+    print(f"Enrollment outcome taken from: {base.attrs.get('enrolled_source')}")
+    by_year = base.groupby("entry_year")["enrolled"].agg(["size", "sum"])
+    for y, (n, e) in by_year.iterrows():
+        print(f"  Fall {y}: {n:,} students, {e:,} enrolled" + ("  <- none enrolled: check the export" if e == 0 else ""))
     entry = _entry_year_for(as_of, cfg)
     cutoff = days_before_term(as_of, entry, cfg)
     print(f"Loaded {len(base):,} records, cohorts {sorted(int(y) for y in base['entry_year'].unique())}. "
@@ -47,6 +51,8 @@ def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
 
     acts = load_activities(cfg)
     bundle = train_all(base, cfg, cutoff, acts)
+    bundle["feeder_lookup"] = feeder_lookup(base)
+    bundle["enrolled_source"] = base.attrs.get("enrolled_source")
     bundle["scorecards"] = {st: build_scorecard(base, cfg, st, acts) for st in cfg["stages"]}
     for s in bundle["stages"].values():
         h = s["holdout"]
@@ -72,6 +78,9 @@ def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
     metrics["backtest"] = bundle.get("backtest")
     (out / "model_metrics.json").write_text(json.dumps(metrics, indent=2))
     table_frame(bundle["scorecards"]).to_csv(out / "slate_scorecard.csv", index=False)
+    if bundle["feeder_lookup"]:  # Slate needs this to look up each student's high school
+        (pd.Series(bundle["feeder_lookup"], name="feeder_index").rename_axis("HS CEEB Code")
+         .sort_values(ascending=False).to_csv(out / "slate_feeder_schools.csv"))
     print(f"Wrote {out / 'model_report.html'} and {out / 'slate_scorecard.csv'}")
     return bundle
 
@@ -82,6 +91,7 @@ def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp, activity_path
     bundle = joblib.load(out / "model_bundle.joblib")
     base = canonicalize(read_files([str(Path(input_path).resolve())]), cfg)
     acts = load_activities(cfg, [str(Path(activity_path).resolve())] if activity_path else None)
+    base = add_feeder(base, lookup=bundle.get("feeder_lookup", {}))
     scored, summary = score(base, bundle, cfg, as_of, acts)
     scored.to_csv(out / "scored_current_cycle.csv", index=False)
     # Scorecard points per person, to check a Slate build matches Python

@@ -55,6 +55,7 @@ Outputs land in `outputs/` (gitignored):
 |---|---|
 | `model_report.html` | validation, backtest, charts, drivers, fairness check, scorecards |
 | `slate_scorecard.csv` | the points tables to build in Slate |
+| `slate_feeder_schools.csv` | feeder school index by HS CEEB code, to load into Slate |
 | `slate_scorecard_check_<stage>.csv` | Python's points per student, to verify the Slate build |
 | `scored_current_cycle.csv` | per-student probability, tier and reasons |
 | `class_projection.csv` | projected enrollees by stage |

@@ -20,7 +20,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import OneHotEncoder
 
-from .data import build_features, label, stage_feature_lists
+from .data import add_feeder, build_features, label, stage_feature_lists
 from .modeling import _X, make_model
 
 COUNT_PREFIX = "n_"
@@ -162,7 +162,10 @@ def build_scorecard(base, cfg, stage, activities=None) -> dict | None:
     card_cfg = cfg.get("scorecard", {})
     stage_cfg = cfg["stages"][stage]
     days_list = card_cfg.get("snapshots_days_before_term", [300, 240, 180, 120, 75])
-    pop = stacked(base, cfg, stage, activities, days_list)
+    years_all = sorted(int(v) for v in base["entry_year"].unique())
+    pop = stacked(add_feeder(base), cfg, stage, activities, days_list)
+    # same rows, with feeder rebuilt from training years only (for the holdout check)
+    pop_val = stacked(add_feeder(base, years_all[:-1]), cfg, stage, activities, days_list) if len(years_all) >= 2 else pop
     feats = {c: k for c, k in features_for(stage_cfg, card_cfg).items()
              if c in pop and pop[c].notna().any() and pop[c].nunique(dropna=False) > 1}
     if pop.empty or not feats:
@@ -172,14 +175,15 @@ def build_scorecard(base, cfg, stage, activities=None) -> dict | None:
     levels = {c: [v for v, n in pop[c].astype("string").fillna("Unknown").value_counts().items() if n >= min_count]
               for c, k in feats.items() if k == "categorical"}
     B = _banded(pop, feats, card_cfg, levels)
+    Bv = _banded(pop_val, feats, card_cfg, levels)
 
     years = sorted(int(v) for v in pop["entry_year"].unique())
     validation = None
     if len(years) >= 2 and len(np.unique(y)) == 2:
         test = (pop["entry_year"] == years[-1]).values
         if len(np.unique(y[~test])) == 2:
-            pts = _fit_points(B[~test], y[~test], feats, card_cfg)
-            s_test = points_for(B[test], pts)
+            pts = _fit_points(Bv[~test], y[~test], feats, card_cfg)
+            s_test = points_for(Bv[test], pts)
             per = []
             for d in days_list:
                 m = pop.loc[test, "_snapshot"].values == d
@@ -187,7 +191,7 @@ def build_scorecard(base, cfg, stage, activities=None) -> dict | None:
                     per.append({"days_before_term": d, "n": int(m.sum()),
                                 "auc": float(roc_auc_score(y[test][m], s_test[m]))})
             num, binary, cat, _ = stage_feature_lists(pop, stage_cfg, cfg)
-            X = _X(pop, num, binary, cat)
+            X = _X(pop_val, num, binary, cat)
             full = make_model("logistic", num, binary, cat, min_count).fit(X[~test], y[~test])
             validation = {"year": years[-1], "auc": float(roc_auc_score(y[test], s_test)),
                           "full_model_auc": float(roc_auc_score(y[test], full.predict_proba(X[test])[:, 1])),

@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from make_sample_data import cohort  # noqa: E402
-from scoring.data import add_engagement, build_features, canonicalize, load_config, stage_feature_lists  # noqa: E402
+from scoring.data import add_engagement, add_feeder, build_features, canonicalize, load_config, stage_feature_lists  # noqa: E402
 from scoring.modeling import tier, train_all  # noqa: E402
 from scoring.score import days_before_term, score  # noqa: E402
 from scoring.scorecard import apply_scorecard, build_scorecard  # noqa: E402
@@ -24,9 +24,8 @@ def _acts(raw):
     a = raw.rename(columns={"Study ID": "id", "Activity Date": "date"})
     a["date"] = pd.to_datetime(a["date"])
     a["feature"] = a["Activity Type"].map({"Email Open": "n_email_opens", "Email Click": "n_email_clicks",
-                                           "Web Visit": "n_web_visits", "Event Attended": "n_events",
-                                           "Counselor Interaction": "n_interactions",
-                                           "Portal Login": "n_portal_logins"})
+                                           "Web Ping": "n_status_visits", "Event Attended": "n_events",
+                                           "Phone Calls": "n_calls", "SMS Messages": "n_texts"})
     return a[["id", "feature", "date"]]
 
 
@@ -49,10 +48,10 @@ def history(sample):
 
 
 def one_person(cfg, **overrides):
-    row = {"Study ID": "X1", "Entry Term": "Fall 2026", "Student Type": "First-Year",
-           "Inquiry Date": "09/01/2025", "Application Submitted Date": "10/15/2025",
-           "Admit Date": "02/10/2026", "Deposit Date": "04/01/2026", "Enrolled at Census": "Y",
-           "First Campus Visit Date": "03/15/2026", "FAFSA Received Date": "01/05/2026",
+    row = {"Study ID": "X1", "Entry Term": "Fall 2026", "Admit Type": "FTF",
+           "Origin Source Date": "09/01/2025", "Application Submitted Date": "10/15/2025",
+           "Admit Date": "02/10/2026", "Deposit Date": "04/01/2026", "Application Status": "Enrolled",
+           "Visit Date (if applicable)": "03/15/2026", "FAFSA Received Date": "01/05/2026",
            "State": "OH"}
     row.update(overrides)
     return canonicalize(pd.DataFrame([row]), cfg)
@@ -92,8 +91,8 @@ def test_column_map_is_case_insensitive_and_tolerates_missing(cfg):
 
 
 def test_population_filter_drops_transfers(cfg):
-    raw = pd.DataFrame([{"Study ID": "A", "Entry Term": "Fall 2025", "Student Type": "Transfer"},
-                        {"Study ID": "B", "Entry Term": "Fall 2025", "Student Type": "first-year"}])
+    raw = pd.DataFrame([{"Study ID": "A", "Entry Term": "Fall 2025", "Admit Type": "Transfer"},
+                        {"Study ID": "B", "Entry Term": "Fall 2025", "Admit Type": "ftf"}])
     assert canonicalize(raw, cfg)["id"].tolist() == ["B"]
 
 
@@ -135,12 +134,29 @@ def test_scorecard_points_are_sane(cfg, sample):
                 assert pts == sorted(pts), feat   # more activity never loses points
         assert not set(card["features"]) & set(card_cfg["drop"])
 
-        f = build_features(people, cfg, cutoff_days=200, activities=acts)
+        f = build_features(add_feeder(people), cfg, cutoff_days=200, activities=acts)
         pop = f[f[f"pop_{stage}"] == 1].reset_index(drop=True)
         check = apply_scorecard(pop, card, cfg)
         pts_cols = [c for c in check.columns if c.endswith(" pts")]
         assert (check["total_points"] == check[pts_cols].sum(axis=1)).all()
         assert set(check["tier"]) <= set("ABCDE")
+
+
+def test_enrolled_comes_from_status_or_deposit(cfg):
+    base = {"Study ID": ["a", "b"], "Entry Term": ["Fall 2025"] * 2, "Admit Type": ["FTF"] * 2,
+            "Deposit Date": ["05/01/2025", "05/01/2025"]}
+    by_status = canonicalize(pd.DataFrame({**base, "Application Status": ["Enrolled", "Withdrawn"]}), cfg)
+    assert by_status["enrolled"].tolist() == [1, 0] and by_status.attrs["enrolled_source"] == "application status"
+    by_deposit = canonicalize(pd.DataFrame({**base, "Application Status": ["Admitted", "Admitted"]}), cfg)
+    assert by_deposit["enrolled"].tolist() == [1, 1] and by_deposit.attrs["enrolled_source"].startswith("deposit")
+
+
+def test_feeder_never_uses_own_year(cfg):
+    b = pd.DataFrame({"hs_ceeb": ["A"] * 4, "entry_year": [2024, 2025, 2026, 2027], "enrolled": [1, 1, 0, 0]})
+    f = add_feeder(b, [2024, 2025, 2026])
+    # 2026's index ignores 2026's own outcome; changing it leaves the value alone
+    b2 = b.assign(enrolled=[1, 1, 1, 0])
+    assert f["feeder_index"].iloc[2] == add_feeder(b2, [2024, 2025, 2026])["feeder_index"].iloc[2]
 
 
 def test_end_to_end(cfg, history):
@@ -172,7 +188,7 @@ def test_prepare_exports_deidentifies(tmp_path):
         assert not PII.search(col), col
 
     pd.DataFrame({"Slate ID": ["a", "b", "c"], "Email": ["x@y"] * 3, "Entry Term": ["Fall 2025", "Fall 2025", "Fall 2026"],
-                  "Inquiry Date": ["01/01/2025"] * 3, "Enrolled at Census": ["Y", "N", ""],
+                  "Origin Source Date": ["01/01/2025"] * 3, "Application Status": ["Enrolled", "Denied", ""],
                   "Zip": ["43050", "90210", ""]}).to_csv(tmp_path / "people.csv", index=False)
     pd.DataFrame({"Slate ID": ["a", "zzz"], "Activity Type": ["Email Click"] * 2,
                   "Activity Date": ["02/01/2025"] * 2}).to_csv(tmp_path / "act.csv", index=False)

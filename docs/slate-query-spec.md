@@ -1,77 +1,74 @@
 # Slate query spec
 
-Exactly what to export. **Name each export column exactly as written in the "Column name" lists
-below** (Slate uses the export name as the CSV header); then no config changes are needed. Slate
-field names differ by instance, so the "Where it usually lives" notes are pointers, not labels.
+Matches the Enrollment Scoring Project data request. Name each export column exactly as below
+(Slate uses the export name as the CSV header). Header matching ignores capitalization; to use a
+different name, edit `data.column_map` in `config/config.yaml`.
 
-Everything is CSV, one header row. Dates in any normal format (MM/DD/YYYY is fine). Yes/no
-fields as Y/N.
+CSV, one header row. Dates in any standard format. Yes/no fields as Y or N.
 
-## Query 1: People (one row per student)
+Terms: Fall 2024, Fall 2025, Fall 2026 (finished classes) and Fall 2027 (current pool). FTF only.
 
-- **Base:** Person (records). Not Applications: inquiries who never applied have to be in it.
-- **Filters:** entry term is Fall 2024, Fall 2025, Fall 2026 or Fall 2027; student type is
-  first-year. No other filters: keep never-applied, denied, withdrawn and melted students.
-- **One row per person.** Where a person has several applications or decisions, take the one for
-  that entry term and the earliest date of each kind.
+## Export 1: People (one row per student)
 
-| Column name | What to put in it | Where it usually lives |
+Person base, so inquiries who never applied are included. Keep denied, withdrawn and melted
+students. Where someone has more than one application or decision, use the one for that entry
+term and the earliest date.
+
+| Column name | What goes in it | Used for |
 |---|---|---|
-| Slate ID | Person reference ID or GUID | Person. Replaced with a random ID before anything leaves your machine |
-| Entry Term | e.g. "Fall 2025" | Person or application entry term |
-| Student Type | e.g. "First-Year" | Person or application |
-| Inquiry Date | Date the record was created | Person created date |
-| First Source | Earliest source | Sources (first by date) |
-| Application Submitted Date | Blank if never applied | Application submitted date |
-| Application Status | Text, e.g. Admitted / Denied / Withdrawn / Pending | Application status |
-| Admit Date | Release date of the earliest admit decision | Decisions (admit codes) |
-| Deposit Date | Earliest deposit or confirm date | Decisions (deposit/confirm) or payments |
-| Enrolled at Census | Y/N. Blank for Fall 2027 | Matriculation field, or from the registrar |
-| First Campus Visit Date | Earliest *attended* campus visit | Event/form registrations, status attended |
-| Campus Visits | Count of attended visits | Same |
-| HS GPA | Unweighted 4.0 scale if you have both | School / academic fields |
-| Test Score (SAT equiv) | Blank if test-optional | Tests (best/superscore) |
-| Intended Major | | Person or application |
-| Religious Affiliation | | Person |
-| Athletic Interest | Y/N | Person / sport interest |
-| Legacy | Y/N | Relationships or legacy field |
-| State | Two-letter home state | Address (state only) |
-| Zip | 5-digit home zip | Address (zip only). Converted to miles, then dropped |
-| FAFSA Received Date | Optional; leave the column out if Slate doesn't have it | FA import / ISIR |
-| Sex | Optional, fairness check only | Person |
-| Race/Ethnicity | Optional, fairness check only | Person (IPEDS race) |
-| First Generation | Optional, fairness check only, Y/N | Person |
+| Slate ID | Person reference ID | Replaced with a random Study ID by the prep script |
+| Entry Term | e.g. Fall 2025 | Cohort |
+| Admit Type | FTF | Population filter |
+| Trad Origin Source | | Source points |
+| Origin Source Date | | Inquiry date: snapshot timing |
+| Application Submitted Date | Blank if they never applied | Stage and timing |
+| Application Status | Must show **Enrolled** for students who enrolled (see below) | Outcome, closed apps |
+| Admit Date | | Stage and timing |
+| Deposit Date | | Stage |
+| Visited Campus? | Personal Visit, MVNYou Monday or Preview Day; Y/N | Fallback only |
+| Visit Date (if applicable) | | Visited, as of each snapshot |
+| HS CEEB Code | | Feeder school index |
+| HS GPA | | |
+| Intended Major | | |
+| Tagged Athlete? | Y/N | |
+| Tagged Nazarene? | Y/N | |
+| CCP App Exists | Y/N | |
+| TEMPAS Alumni? | Y/N | |
+| TEMPAS Pastor? | Y/N | |
+| State | Two-letter home state | Ohio resident |
+| Zip | Five-digit home zip | Miles from campus (then deleted) |
+| FAFSA Received Date | Blank if not received | FAFSA filed, as of each snapshot |
 
-## Queries 2–7: Activity (one row per activity)
+**Who enrolled.** The model learns from who actually showed up, so it needs that for 2024–2026.
+It looks for, in order: an `Enrolled at Census` Y/N column; an Application Status of Enrolled,
+Matriculated or Registered (`data.enrolled_statuses` in the config); otherwise a deposit, which
+ignores summer melt. The prep script prints enrolled counts per class so you can check which one
+it used.
 
-One query per activity type, all with the **same three columns**:
+**Visits.** Visited Campus? has no date, so it can't be lined up with a point in the cycle. The
+model uses Visit Date instead; Y with no date counts as not visited (the prep script reports how
+many).
 
-| Column name | What to put in it |
-|---|---|
-| Slate ID | Same ID as Query 1 |
-| Activity Type | A literal (constant) value, exactly as in the table below |
-| Activity Date | Date it happened |
+## Export 2: Activity (one row per activity)
 
-- **Base:** the activity itself (one row per click, visit, interaction...), joined to the person.
-- **Filter:** the joined person matches Query 1's filters (same terms, first-year). No date filter.
+One query per activity type, each with the same three columns: **Slate ID**, **Activity Type**
+(the fixed value below) and **Activity Date**. Same filters as Export 1, no date limit. Each
+activity with its date, not a total.
 
-| Query | Activity Type value | What counts | Where it usually lives |
-|---|---|---|---|
-| 2 | Email Click | Each link click in a Deliver email | Deliver message tracking (clicks) |
-| 3 | Email Open | Each email open | Deliver message tracking (opens) |
-| 4 | Web Visit | Each tracked web/page visit | Pings |
-| 5 | Event Attended | Each event attended, *excluding* the campus visits already in Query 1 | Event/form registrations, status attended |
-| 6 | Counselor Interaction | Calls, texts replied to, meetings, counselor emails answered | Interactions |
-| 7 | Portal Login | Each applicant status portal login | Portal or ping activity, if tracked |
-
-If a type isn't tracked in your instance, skip that query; the model drops the feature. Don't
-substitute lifetime totals for per-activity rows: the model needs the dates.
+| Activity Type | What counts | Model feature |
+|---|---|---|
+| Email Click | Each link clicked in a Deliver email | Email clicks |
+| Email Open | Each email opened | Email opens (projection only, not the Slate score) |
+| Web Ping | Each tracked status page visit (pings) | Status page visits |
+| Event Attended | Each event attended, of any type | Events attended |
+| Phone Calls | Phone call interactions (all types) | Phone calls |
+| SMS Messages | SMS interactions (OpenPhone and Slate Texting; counselor interactions only, not CVisit or ADM General) | Text messages |
 
 ## Don't export
 
-Names, emails, phone numbers, street address or city, date of birth, SSN, parent or guardian info,
-high school name, financial aid amounts, notes or free-text comments. The prep script drops
-columns that look like these as a safety net, but it's better if they're never exported.
+Names, emails, phone numbers, street address or city, date of birth, SSN, parent or guardian
+information, high school name, financial aid amounts, notes or comments. The prep script drops
+columns that look like these, but it's better if they're never exported.
 
 ## After exporting
 
@@ -81,14 +78,8 @@ On an MVNU machine, from this project folder:
 python scripts/prepare_exports.py --people people.csv --activity act_*.csv --current-term "Fall 2027" --zip-centroids 2023_Gaz_zcta_national.txt --key-out /secure/location/study_id_key.csv
 ```
 
-- `--zip-centroids` is the free Census ZIP Code Tabulation Areas Gazetteer file (search "Census
-  Gazetteer files", ZCTA, national). It turns zip into miles from campus.
-- `--key-out` must be outside the project folder. It's the only link from Study ID back to Slate.
-- It prints people and enrollment counts per cohort. Check them against what you know (a cohort
-  with 0 enrolled means census data is missing).
-
-Then point the config at the prepared files (`data/raw/people_history.csv` for `data.files`,
-`data/raw/activity.csv` for `data.activity.files`) and run:
+Then set `data.files` to `data/raw/people_history.csv` and `data.activity.files` to
+`data/raw/activity.csv` in the config, and run:
 
 ```bash
 python -m scoring run --input data/raw/people_current.csv --activity data/raw/activity.csv
