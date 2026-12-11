@@ -289,7 +289,8 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.Da
                           "projected": float((bt["p_test"] * bt["egn_train"]).sum()),
                           "actual": int(f.loc[latest & (f[f"pop_{name}"] == 1), "enrolled"].sum())})
         dep = latest & (f["pop_deposited"] == 1)
-        lines.append({"stage": "Already deposited", "people": int(dep.sum()),
+        if "deposit_to_enroll" not in stages:  # otherwise the melt model already covers them
+            lines.append({"stage": "Already deposited", "people": int(dep.sum()),
                       "projected": float(dep.sum() * show_rate(~latest)), "actual": int(f.loc[dep, "enrolled"].sum())})
         lines.append({"stage": "Not in funnel yet", "people": None,
                       "projected": outside_ratio(~latest) * int(f.loc[latest, "in_funnel"].sum()),

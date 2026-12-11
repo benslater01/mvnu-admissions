@@ -209,15 +209,14 @@ def funnel_table(stages):
     get = lambda s, y, k: next((r[k] for r in stages[s]["by_year"] if r["entry_year"] == y), None) if s in stages else None
     rows = ""
     for y in years:
-        inq, app = get("inquiry_to_app", y, "n"), get("app_to_admit", y, "n")
-        adm, enr = get("admit_to_enroll", y, "n"), get("admit_to_enroll", y, "converted")
+        inq, app = get("inquiry_to_app", y, "n"), get("app_to_enroll", y, "n")
+        applied, enr = get("inquiry_to_app", y, "converted"), get("app_to_enroll", y, "converted")
         r = lambda a, b: pct(a / b) if a is not None and b else "–"
         n = lambda v: "–" if v is None else f"{v:,}"
-        rows += (f"<tr><td>Fall {y}</td><td>{n(inq)}</td><td>{n(app)}</td><td>{n(adm)}</td>"
-                 f"<td>{n(enr)}</td><td>{r(get('inquiry_to_app', y, 'converted'), inq)}</td>"
-                 f"<td>{r(get('app_to_admit', y, 'converted'), app)}</td><td>{r(enr, adm)}</td></tr>")
-    return ("<table><tr><th>Cohort</th><th>Open inquiries</th><th>Pending apps</th><th>Undeposited admits</th>"
-            "<th>Admits who enrolled</th><th>Inquiries → applied</th><th>Apps → admitted</th><th>Admits → enrolled</th>"
+        rows += (f"<tr><td>Fall {y}</td><td>{n(inq)}</td><td>{n(applied)}</td><td>{r(applied, inq)}</td>"
+                 f"<td>{n(app)}</td><td>{n(enr)}</td><td>{r(enr, app)}</td></tr>")
+    return ("<table><tr><th>Cohort</th><th>Open inquiries</th><th>Went on to apply</th><th>Rate</th>"
+            "<th>Undeposited applicants</th><th>Went on to enroll</th><th>Rate</th>"
             f"</tr>{rows}</table>")
 
 
@@ -311,7 +310,7 @@ def render(bundle: dict, cfg: dict) -> str:
     banner = ("<div class='note'><b>These results come from synthetic sample data.</b> They show how the pipeline "
               "works, not how MVNU's real students behave. Rerun on real exports before using any number here.</div>"
               if bundle.get("sample_data") else "")
-    sections = "".join(stage_section(stages[k]) for k in ["inquiry_to_app", "app_to_admit", "admit_to_enroll"] if k in stages)
+    sections = "".join(stage_section(stages[k]) for k in ["inquiry_to_app", "app_to_enroll"] if k in stages)
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Enrollment prediction model report{sample}</title><style>{CSS}</style></head>

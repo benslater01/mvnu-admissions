@@ -1,0 +1,8 @@
+# Same settings as config.yaml, pointed at the synthetic data from scripts/make_sample_data.py.
+extends: config.yaml
+data:
+  files:
+    - data/sample/history_*.csv
+  activity:
+    files:
+      - data/sample/activity_*.csv

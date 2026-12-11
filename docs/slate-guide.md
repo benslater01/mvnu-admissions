@@ -33,13 +33,13 @@ and points. There are three scorecards because the question changes by stage:
 | Use this scorecard | For records that are | Answers |
 |---|---|---|
 | Inquiry to Application | inquiries with no application | how likely to apply |
-| Application to Admit | submitted, not yet admitted, not closed | how likely to complete and be admitted |
-| Admit to Enroll | admitted, not deposited | how likely to enroll |
+| Application to Enrollment | submitted, not deposited, not closed (admitted or not) | how likely to enroll |
+| Deposit to Enrollment (melt) | deposited, not withdrawn | how likely to show up; low scores are melt risk |
 
 For each feature:
 
 1. **Calculate the value as of today.** Counts like "email clicks in the last 90 days" are a
-   subquery count with a date filter. "Days from admit to term start" is a date difference.
+   subquery count with a date filter. "Days from deposit to term start" is a date difference.
    "Days since last activity" is today minus the latest activity date.
 2. **Map the value to its band and points.** Bands are written as "2–3" (inclusive) or
    "50 to under 100" (lower bound included, upper excluded). "Missing" / "No score" /
@@ -48,6 +48,8 @@ For each feature:
 3. **Feeder school index** needs one lookup: `outputs/slate_feeder_schools.csv` gives each HS CEEB
    code's index (1.0 = a school whose students enroll at the average rate). Load it into Slate
    (a lookup table or a field on the school record), and give blank or unlisted codes 1.0.
+   **Source group** works the same way: `outputs/slate_source_groups.csv` maps every Trad Origin
+   Source to its group. New sources that aren't listed get the "Other" row.
 4. **Add up the points** for the scorecard matching the record's stage, and store the total
    (0–100) and tier in a field counselors can see, filter on and put in queries.
 

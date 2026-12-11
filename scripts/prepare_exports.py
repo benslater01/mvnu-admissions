@@ -52,6 +52,9 @@ def read(path: str) -> pd.DataFrame:
     p = str(path)
     df = pd.read_excel(p, dtype=str) if p.lower().endswith((".xlsx", ".xls")) else pd.read_csv(p, dtype=str)
     df.columns = [c.strip() for c in df.columns]
+    if p.lower().endswith(".xlsx") and len(df) >= 1_048_570:
+        print(f"  WARNING: {Path(p).name} has {len(df):,} rows, Excel's limit. It was almost certainly cut off;"
+              " export it from Slate as CSV, or split it by date.")
     return df
 
 
@@ -62,16 +65,27 @@ def drop_pii(df: pd.DataFrame, keep: set[str], label: str) -> pd.DataFrame:
     return df.drop(columns=bad)
 
 
-def zip_distance(zips: pd.Series, centroids_path: str) -> pd.Series:
-    """Miles from campus using Census ZCTA centroids (or any file with zip/lat/lon columns)."""
-    sep = "\t" if centroids_path.endswith(".txt") else ","
-    g = pd.read_csv(centroids_path, sep=sep, dtype=str)
+def zip_table(centroids_path: str | None) -> pd.DataFrame | None:
+    if centroids_path:
+        sep = "\t" if centroids_path.endswith(".txt") else ","
+        return pd.read_csv(centroids_path, sep=sep, dtype=str)
+    try:
+        import zipcodes  # bundled US zip table, no download needed
+    except ImportError:
+        return None
+    z = zipcodes.list_all()
+    return pd.DataFrame({"ZIP": [r["zip_code"] for r in z], "LAT": [r["lat"] for r in z], "LON": [r["long"] for r in z]})
+
+
+def zip_distance(zips: pd.Series, g: pd.DataFrame) -> pd.Series:
+    """Miles from campus using zip centroids (Census ZCTA gazetteer or any table with zip/lat/lon columns)."""
+    g = g.copy()
     g.columns = [c.strip().upper() for c in g.columns]
     zc = next(c for c in g.columns if c in ("GEOID", "ZCTA", "ZIP", "ZCTA5"))
     la = next(c for c in g.columns if c in ("INTPTLAT", "LAT", "LATITUDE"))
     lo = next(c for c in g.columns if c in ("INTPTLONG", "LON", "LNG", "LONGITUDE"))
-    g = g.assign(z=g[zc].str.strip().str.zfill(5), lat=pd.to_numeric(g[la]), lon=pd.to_numeric(g[lo]))
-    lookup = g.set_index("z")[["lat", "lon"]]
+    g = g.assign(z=g[zc].astype(str).str.strip().str.zfill(5), lat=pd.to_numeric(g[la]), lon=pd.to_numeric(g[lo]))
+    lookup = g.drop_duplicates("z").set_index("z")[["lat", "lon"]]
     z5 = zips.fillna("").astype(str).str.extract(r"(\d{5})")[0]
     ll = lookup.reindex(z5)
     lat1, lon1, lat2, lon2 = map(np.radians, (ll["lat"].values, ll["lon"].values, CAMPUS[0], CAMPUS[1]))
@@ -88,7 +102,7 @@ def main(argv=None):
     ap.add_argument("--activity", nargs="*", default=[])
     ap.add_argument("--id-column", default="Slate ID", help="the Slate identifier column in every export")
     ap.add_argument("--current-term", required=True, help='entry term still in progress, e.g. "Fall 2027"')
-    ap.add_argument("--zip-centroids", help="Census ZCTA gazetteer file; without it, distance is left out")
+    ap.add_argument("--zip-centroids", help="Census ZCTA gazetteer file; defaults to the zipcodes package")
     ap.add_argument("--key-out", required=True, help="where to save Study ID <-> Slate ID (outside this repo)")
     ap.add_argument("--out", default=str(ROOT / "data" / "raw"))
     ap.add_argument("--config", default=str(ROOT / "config" / "config.yaml"))
@@ -119,10 +133,11 @@ def main(argv=None):
 
     zip_col = next((c for c in people.columns if c.lower() in ("zip", "zip code", "postal code", "zipcode")), None)
     if zip_col:
-        if a.zip_centroids:
-            people["Distance (mi)"] = zip_distance(people[zip_col], a.zip_centroids)
+        table = zip_table(a.zip_centroids)
+        if table is not None:
+            people["Distance (mi)"] = zip_distance(people[zip_col], table)
         else:
-            print("  no --zip-centroids given: distance from campus will be left out of the model")
+            print("  no zip table (pass --zip-centroids or pip install zipcodes): distance will be left out")
         people = people.drop(columns=[zip_col])
 
     flag_col, date_col = find(people, h["map"].get("visited_flag", [])), find(people, h["map"].get("first_visit_date", []))

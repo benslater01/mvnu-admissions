@@ -17,9 +17,21 @@ BOOL_COLS = ["enrolled", "athlete", "legacy", "first_gen", "nazarene", "ccp", "t
 TRUE_VALUES = {"y", "yes", "true", "t", "1", "1.0", "x"}
 
 
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
 def load_config(path: str | Path) -> dict:
+    """Read a config. One with `extends: other.yaml` starts from that file and overrides only what it lists."""
     with open(path) as f:
         cfg = yaml.safe_load(f)
+    if "extends" in cfg:
+        parent = load_config(Path(path).parent / cfg.pop("extends"))
+        parent.pop("_root", None)
+        cfg = _merge(parent, cfg)
     cfg["_root"] = str(Path(path).resolve().parent.parent)
     return cfg
 
@@ -78,6 +90,11 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
               "student_type", "gender", "ethnicity", "hs_ceeb"]:
         if c in out:
             out[c] = out[c].astype("string").str.strip().replace("", pd.NA)
+
+    groups = cfg["data"].get("source_groups")
+    if groups and "first_source" in out:
+        out["first_source_raw"] = out["first_source"]
+        out["first_source"] = group_sources(out["first_source"], groups)
 
     out["entry_year"] = out["entry_term"].astype(str).str.extract(r"((?:19|20)\d{2})")[0].astype(float)
     if out["entry_year"].isna().any():
@@ -174,6 +191,16 @@ def _haversine_miles(lat1, lon1, lat2, lon2):
     return 3958.8 * 2 * np.arcsin(np.sqrt(a))
 
 
+def group_sources(raw: pd.Series, groups: list) -> pd.Series:
+    """Collapse raw origin sources into the groups in config (first matching pattern wins)."""
+    raw = raw.astype("string")
+    out = pd.Series(pd.NA, index=raw.index, dtype="string")
+    for name, pattern in groups:
+        hit = out.isna() & raw.str.contains(pattern, case=False, regex=True, na=False)
+        out[hit] = name
+    return out.mask(out.isna() & raw.notna(), "Other")
+
+
 def term_start(years: pd.Series, cfg: dict) -> pd.Series:
     return pd.to_datetime(years.astype(int).astype(str) + "-" + cfg["institution"].get("term_start", "08-20"))
 
@@ -260,14 +287,15 @@ def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None,
     inq_o = by_cutoff("inquiry_date") if "inquiry_date" in f else pd.Series(True, index=f.index)
     if cutoff is None:  # no snapshot: everyone who ever reached a stage
         f["pop_inquiry_to_app"] = f["inquired"]
-        f["pop_app_to_admit"] = f["applied"]
-        f["pop_admit_to_enroll"] = f["admitted"]
-        f["pop_deposited"] = 0
+        f["pop_app_to_enroll"] = f["applied"]
+        f["pop_deposited"] = ever("deposit_date") & f["applied"]
+        f["admitted_now"] = f["admitted"]
     else:
         f["pop_inquiry_to_app"] = (inq_o & ~app_o).astype(int)
-        f["pop_app_to_admit"] = (app_o & ~adm_o).astype(int)
-        f["pop_admit_to_enroll"] = (adm_o & ~dep_o).astype(int)
+        f["pop_app_to_enroll"] = (app_o & ~dep_o).astype(int)
         f["pop_deposited"] = dep_o.astype(int)
+        f["admitted_now"] = adm_o.astype(int)
+    f["pop_deposit_to_enroll"] = f["pop_deposited"]
     f["in_funnel"] = (inq_o | app_o).astype(int)
 
     # geography
@@ -281,7 +309,8 @@ def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None,
     # timing (only for events that had happened)
     for date_col, feat, seen in [("inquiry_date", "days_inquiry_before_term", inq_o),
                                  ("app_date", "days_app_before_term", app_o),
-                                 ("admit_date", "days_admit_before_term", adm_o)]:
+                                 ("admit_date", "days_admit_before_term", adm_o),
+                                 ("deposit_date", "days_deposit_before_term", dep_o)]:
         if date_col in f:
             f[feat] = (start - f[date_col]).dt.days.where(seen)
 
@@ -330,6 +359,8 @@ LABELS = {
     "days_inquiry_before_term": "Days from inquiry to term start",
     "days_app_before_term": "Days from application to term start",
     "days_admit_before_term": "Days from admit to term start",
+    "admitted_now": "Admitted",
+    "days_deposit_before_term": "Days from deposit to term start",
     "hs_gpa": "HS GPA",
     "test_score": "Test score",
     "test_missing": "No test score",

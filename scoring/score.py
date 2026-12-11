@@ -9,8 +9,8 @@ import pandas as pd
 from .data import add_feeder, build_features, term_start
 from .modeling import _X, reason_codes, tier
 
-STAGE_ORDER = ["inquiry_to_app", "app_to_admit", "admit_to_enroll"]
-STAGE_NAMES = {"inquiry_to_app": "Inquiry", "app_to_admit": "Applicant", "admit_to_enroll": "Admit"}
+STAGE_ORDER = ["inquiry_to_app", "app_to_enroll", "deposit_to_enroll"]
+STAGE_NAMES = {"inquiry_to_app": "Inquiry", "app_to_enroll": "Applicant", "deposit_to_enroll": "Deposited"}
 
 
 def days_before_term(as_of: pd.Timestamp, entry_year: int, cfg: dict) -> int:
@@ -64,11 +64,11 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp,
                     projected_enroll=("p_enroll", "sum"))
                .reindex(list(STAGE_NAMES.values())).dropna(how="all").reset_index())
     n_dep = int(f["pop_deposited"].sum())
-    extra = [{"current_stage": "Deposited", "people": n_dep,
-              "projected_enroll": n_dep * bundle["deposit_show_rate"]},
-             {"current_stage": "Not in funnel yet (estimated)", "people": np.nan,
+    extra = ([] if "deposit_to_enroll" in stages else
+             [{"current_stage": "Deposited", "people": n_dep, "projected_enroll": n_dep * bundle["deposit_show_rate"]}])
+    extra += [{"current_stage": "Not in funnel yet (estimated)", "people": np.nan,
               "projected_enroll": bundle["late_enroll_ratio"] * int(f["in_funnel"].sum())}]
     summary = pd.concat([summary, pd.DataFrame(extra)], ignore_index=True).round(1)
-    order = {"Admit": 0, "Applicant": 1, "Inquiry": 2}
+    order = {"Deposited": 0, "Applicant": 1, "Inquiry": 2}
     scored = scored.sort_values(["current_stage", "p_next_step"], key=lambda c: c.map(order) if c.name == "current_stage" else -c)
     return scored, summary

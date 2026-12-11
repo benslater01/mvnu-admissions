@@ -81,6 +81,11 @@ def train(cfg_path: str, as_of: pd.Timestamp) -> dict:
     if bundle["feeder_lookup"]:  # Slate needs this to look up each student's high school
         (pd.Series(bundle["feeder_lookup"], name="feeder_index").rename_axis("HS CEEB Code")
          .sort_values(ascending=False).to_csv(out / "slate_feeder_schools.csv"))
+    if "first_source_raw" in base:  # Slate needs this to put each source in its group
+        (base.groupby(["first_source_raw", "first_source"]).size().rename("records").reset_index()
+         .rename(columns={"first_source_raw": "Trad Origin Source", "first_source": "Source Group"})
+         .sort_values(["Source Group", "records"], ascending=[True, False])
+         .to_csv(out / "slate_source_groups.csv", index=False))
     print(f"Wrote {out / 'model_report.html'} and {out / 'slate_scorecard.csv'}")
     return bundle
 

@@ -4,18 +4,18 @@ Predictive scoring for traditional first-year recruitment, built from past cohor
 It produces two things:
 
 1. **Slate scorecards.** Points tables (0–100) that Slate can calculate itself, so every inquiry,
-   applicant and admit carries a live engagement-and-fit score counselors can sort by.
+   applicant and deposit carries a live score counselors can sort by.
    See [docs/slate-guide.md](docs/slate-guide.md) for exports, privacy setup and the Slate build.
 2. **Class projection.** Python models that estimate how many current students will enroll,
    broken out by stage, with per-student probabilities and reasons.
 
-Three stages, each answering one question:
+Three scores, each answering one question:
 
-| Stage | Who gets scored | Predicts |
+| Score | Who gets scored | Predicts |
 |---|---|---|
-| Inquiry → Application | open inquiries | will they apply? |
-| Application → Admit | pending applicants | will they complete the file and be admitted? |
-| Admit → Enroll (yield) | admits who haven't deposited | will they enroll at census? |
+| Inquiry → Application | inquiries who haven't applied | will they apply? |
+| Application → Enrollment | applicants who haven't deposited, admitted or not | will they enroll at census? |
+| Deposit → Enrollment (melt) | deposited students | will they actually show up? A low score is melt risk. |
 
 No financial aid data is used; Slate doesn't have it.
 
@@ -25,7 +25,7 @@ No financial aid data is used; Slate doesn't have it.
 
 **One scorecard for the whole year.** A Slate score doesn't know what month it is, so the scorecards are trained on several snapshots (late October through June) stacked together. The report shows they hold up at each point in the cycle.
 
-**Engagement that can't backfire.** Lifetime activity counts pile up the longer someone sits at a stage, which makes stalled applicants look engaged. Applicant and admit scorecards use last-90-day counts, and engagement is constrained so doing more never costs points. Email opens are left out of the scorecard because privacy features open mail automatically; clicks are used instead.
+**Engagement that can't backfire.** Lifetime activity counts pile up the longer someone sits at a stage, which makes stalled applicants look engaged. The applicant and deposit scorecards use last-90-day counts, and engagement is constrained so doing more never costs points. Email opens are left out of the scorecard because privacy features open mail automatically; clicks are used instead.
 
 **Honest validation.** Everything trains on the older cohorts and is tested on the newest one it never saw. The report also backtests the class projection: "standing in December 2025, what would we have projected for Fall 2026?"
 
@@ -71,7 +71,7 @@ python scripts/make_sample_data.py
 ```
 
 ```bash
-python -m scoring run --as-of 2026-12-03 --input data/sample/current_fall2027.csv --activity data/sample/activity_fall2027.csv
+python -m scoring run --config config/sample.yaml --as-of 2026-12-03 --input data/sample/current_fall2027.csv --activity data/sample/activity_fall2027.csv
 ```
 
 ```bash
