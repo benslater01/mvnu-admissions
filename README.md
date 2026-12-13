@@ -59,6 +59,7 @@ Outputs land in `outputs/` (gitignored):
 | `slate_scorecard_check_<stage>.csv` | Python's points per student, to verify the Slate build |
 | `scored_current_cycle.csv` | per-student probability, tier and reasons |
 | `class_projection.csv` | projected enrollees by stage |
+| `projection_scenarios.csv` | the projection three ways (model, recent-year rates, same as last year) for planning |
 
 `train` and `score` also run separately. `--as-of` defaults to today. Retrain the scorecards once a year after census; retrain the projection whenever you score at a different point in the cycle (it takes seconds).
 

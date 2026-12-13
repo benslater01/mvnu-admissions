@@ -180,6 +180,10 @@ model:
   selection_metric: log_loss       # lower is better; rewards calibrated probabilities
   min_category_count: 25           # rarer categories fold into "infrequent"
   tiers: [A, B, C, D, E]           # quintiles of the stage score, A = highest
+  # Weights for past classes, oldest to newest, when the projection uses historical rates
+  # (deposit show rate, late enrollees). The newest class counts most, since rates have
+  # shifted with recent institutional change. Older classes beyond this list are dropped.
+  recency_weights: [1, 2, 4]
 
 output:
   dir: outputs

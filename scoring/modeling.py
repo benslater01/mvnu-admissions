@@ -277,7 +277,18 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.Da
         return float(late / max(1, d["in_funnel"].sum()))
 
     all_rows = pd.Series(True, index=f.index)
-    bundle = {"stages": stages, "cutoff_days": int(cutoff_days), "years": years,
+    # per-class snapshot counts, for recency-weighted rates and the "like last year" scenario
+    year_stats = {}
+    for y in years:
+        d = f[f["entry_year"] == y]
+        st = {"late": int((d["enrolled"].astype(bool) & (d["in_funnel"] == 0)).sum()),
+              "in_funnel": int(d["in_funnel"].sum())}
+        for name in ["inquiry_to_app", "app_to_enroll", "deposit_to_enroll"]:
+            col = f"pop_{name}" if f"pop_{name}" in d else "pop_deposited"
+            st[f"{name}_n"] = int((d[col] == 1).sum())
+            st[f"{name}_enrolled"] = int(d.loc[d[col] == 1, "enrolled"].sum())
+        year_stats[int(y)] = st
+    bundle = {"year_stats": year_stats, "stages": stages, "cutoff_days": int(cutoff_days), "years": years,
               "deposit_show_rate": show_rate(all_rows), "late_enroll_ratio": outside_ratio(all_rows)}
 
     if len(years) >= 2:  # project the latest class from its snapshot using only earlier cohorts

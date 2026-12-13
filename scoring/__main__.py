@@ -110,6 +110,10 @@ def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp, activity_path
     summary.to_csv(out / "class_projection.csv", index=False)
     print(summary.to_string(index=False))
     print(f"\nProjected incoming class: {summary['projected_enroll'].sum():.0f}")
+    sc = summary.attrs.get("scenarios")
+    if sc is not None and not sc.empty:
+        sc.to_csv(out / "projection_scenarios.csv", index=False)
+        print("\nScenarios:\n" + sc.to_string(index=False))
     print(f"Wrote {out / 'scored_current_cycle.csv'} and {out / 'class_projection.csv'}")
     return scored, summary
 
