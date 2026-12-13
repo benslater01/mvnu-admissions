@@ -94,7 +94,7 @@ data:
     - [Search - other lists, 'RNL|Royall|NonResponders|Carnegie|CollegeXpress|CLT|College Raptor|Intersect|Plexuss|ZeeMee|SS01|mile radius|home school|Name Buy|Search']
 
   # app_status values meaning the application is closed without admit (excluded from scoring)
-  closed_statuses: [Denied, Withdrawn, Cancelled, Incomplete-Closed]
+  closed_statuses: [Denied, Deny, Withdrawn, Cancelled, Incomplete-Closed]
 
 # Fields that must never be model inputs. Deposit/housing/orientation happen
 # after the decision we're predicting (leakage). Demographics are reported
@@ -121,10 +121,12 @@ stages:
   # Everyone who has applied and not deposited, admitted or not. Deposited students
   # are left out: a deposit all but answers the question. The projection counts them
   # at their historical show rate instead.
+  # No HS GPA here either: past applicants' GPAs were eventually filled in, so a blank GPA
+  # meant "never finished the file". Live applicants often just haven't had it entered yet.
   app_to_enroll:
     label: Application to Enrollment
     target: enrolled
-    numeric: [hs_gpa, log_distance, days_app_before_term, feeder_index,
+    numeric: [log_distance, days_app_before_term, feeder_index,
               n_email_clicks_90d, n_status_visits_90d, n_events, n_calls_90d, n_texts_90d,
               days_since_last_activity]
     binary: [admitted_now, in_state, athlete, nazarene, ccp, tempas_alumni, tempas_pastor, visited,

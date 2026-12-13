@@ -46,7 +46,7 @@ For each feature:
    "No activity yet" are the blank-value bands. Categories not listed get the "Other" row,
    or 0 if there's no Other row.
 3. **Feeder school index** needs one lookup: `outputs/slate_feeder_schools.csv` gives each HS CEEB
-   code's index (1.0 = a school whose students enroll at the average rate). Load it into Slate
+   code's index (1.0 = a school whose applicants enroll at the average applicant rate). Load it into Slate
    (a lookup table or a field on the school record), and give blank or unlisted codes 1.0.
    **Source group** works the same way: `outputs/slate_source_groups.csv` maps every Trad Origin
    Source to its group. New sources that aren't listed get the "Other" row.

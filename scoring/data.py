@@ -142,8 +142,18 @@ def _school_index(enrolled: pd.Series, n: pd.Series, overall: float) -> pd.Serie
     return ((enrolled + FEEDER_PRIOR * overall) / (n + FEEDER_PRIOR) / overall).round(2)
 
 
+def _applied(b: pd.DataFrame) -> pd.Series:
+    """Rows that ever applied. Without application columns (tests), everyone counts."""
+    cols = [c for c in ("app_date", "admit_date") if c in b]
+    if not cols:
+        return pd.Series(True, index=b.index)
+    return b[cols].notna().any(axis=1) | b.get("enrolled", pd.Series(0, index=b.index)).fillna(0).astype(bool)
+
+
 def add_feeder(base: pd.DataFrame, source_years=None, lookup: dict | None = None) -> pd.DataFrame:
-    """Feeder-school index from HS CEEB code: how often that school's students enroll here.
+    """Feeder-school index from HS CEEB code: how often that school's applicants enroll here,
+    relative to the average applicant (1.0). Measured on applicants because most inquiry records
+    are purchased names; against that yardstick every school with an applicant looked strong.
 
     Uses other years only, so a student's own class never feeds their own score. Rows outside
     the source years (e.g. the live cycle) use every source year, or the saved `lookup`.
@@ -158,7 +168,7 @@ def add_feeder(base: pd.DataFrame, source_years=None, lookup: dict | None = None
         return b
     years = sorted(source_years if source_years is not None else b["entry_year"].unique())
     in_src = b["entry_year"].isin(years)
-    src = b[in_src]
+    src = b[in_src & _applied(b)]
     enr = src.groupby([code[src.index], "entry_year"])["enrolled"].agg(["sum", "size"])
     tot = enr.groupby(level=0).sum()
     key = list(zip(code, b["entry_year"]))
@@ -180,6 +190,7 @@ def feeder_lookup(base: pd.DataFrame) -> dict:
     """CEEB -> feeder index across all finished cohorts, for scoring the live cycle and for Slate."""
     if "hs_ceeb" not in base:
         return {}
+    base = base[_applied(base)]
     code = base["hs_ceeb"].fillna("").astype(str).str.strip()
     g = base[code != ""].groupby(code[code != ""])["enrolled"].agg(["sum", "size"])
     return _school_index(g["sum"], g["size"], float(base["enrolled"].mean())).to_dict()
