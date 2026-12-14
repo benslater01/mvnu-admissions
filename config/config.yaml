@@ -81,7 +81,7 @@ data:
   # outputs/slate_source_groups.csv lists every source and the group it landed in.
   source_groups:
     - [CCP / dual enrollment, 'CCP|College Credit Plus|Dual Enrollment']
-    - [Applied first, 'COMAPP|^\d{4} TRAD$|^\d{2}-\d{2} TRAD$|APPU|Application U|123 App|DUPLICATE|IES \||^\d{2}-\d{2}\s+NT$|CommonAppSuspects|Transcript \(Official\)']
+    - [Stealth app, 'COMAPP|^\d{4} TRAD$|^\d{2}-\d{2} TRAD$|APPU|Application U|123 App|DUPLICATE|IES \||^\d{2}-\d{2}\s+NT$|CommonAppSuspects|Transcript \(Official\)']
     - [Athletics, 'Sport|Athlet|Baseball|NCSAA|RecruitUs']
     - [Campus visit, 'Campus Visit|Visit Day|MVNYou|Walk-In|Group Visit']
     - [On-campus event, 'On-Campus|Little Sibs|Summer Camp|STEM Day|Alumni Kids|Hosted Event|Music Events']
