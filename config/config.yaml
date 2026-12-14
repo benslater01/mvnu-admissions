@@ -67,6 +67,9 @@ data:
       n_events: [Event Attended]
       n_calls: [Phone Calls, Phone Call]
       n_texts: [SMS Messages, SMS Message]
+    # Counted, but not used for "days since last activity" or "active in last 30 days":
+    # Apple Mail and similar privacy features open messages without the student.
+    not_recency: [n_email_opens]
 
   # Keep only this population (matched against student_type, case-insensitive). Remove to keep all.
   population_filter:

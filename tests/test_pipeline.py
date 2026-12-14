@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from make_sample_data import cohort  # noqa: E402
-from scoring.data import add_engagement, add_feeder, build_features, canonicalize, load_config, stage_feature_lists  # noqa: E402
+from scoring.data import add_engagement, add_feeder, build_features, canonicalize, load_activities, load_config, stage_feature_lists  # noqa: E402
 from scoring.modeling import tier, train_all  # noqa: E402
 from scoring.score import days_before_term, score  # noqa: E402
 from scoring.scorecard import apply_scorecard, build_scorecard  # noqa: E402
@@ -211,3 +211,12 @@ def test_prepare_exports_deidentifies(tmp_path):
     with pytest.raises(SystemExit):   # key may not live inside the project
         main(["--people", str(tmp_path / "people.csv"), "--current-term", "Fall 2026",
               "--key-out", str(ROOT / "key.csv"), "--out", str(out)])
+
+
+def test_activity_dates_in_mixed_formats_are_all_kept(cfg, tmp_path):
+    # CSV exports write "2026-01-05"; Excel ones write "2026-01-05 00:00:00". Both must parse.
+    p = tmp_path / "acts.csv"
+    pd.DataFrame({"Study ID": ["a", "b", "c"], "Activity Type": ["Email Click", "Email Open", "Email Open"],
+                  "Activity Date": ["2026-01-05 00:00:00", "2026-01-06", "2026-02-07"]}).to_csv(p, index=False)
+    acts = load_activities(cfg, [str(p)])
+    assert len(acts) == 3 and acts["date"].notna().all()

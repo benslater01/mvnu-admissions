@@ -17,6 +17,21 @@ BOOL_COLS = ["enrolled", "athlete", "legacy", "first_gen", "nazarene", "ccp", "t
 TRUE_VALUES = {"y", "yes", "true", "t", "1", "1.0", "x"}
 
 
+def parse_dates(s: pd.Series) -> pd.Series:
+    """Dates to day precision, whatever mix of formats the exports used.
+
+    Slate's CSV exports write 2026-01-05 and its Excel exports 2026-01-05 00:00:00. Parsing a
+    mix in one call makes pandas guess one format and silently blank the rest.
+    """
+    s = s.astype("string").str.strip()
+    iso = s.str.match(r"^\d{4}-\d{2}-\d{2}").fillna(False)
+    out = pd.to_datetime(s.str[:10].where(iso), format="%Y-%m-%d", errors="coerce")
+    rest = ~iso & s.notna() & (s != "")
+    if rest.any():
+        out[rest] = pd.to_datetime(s[rest], errors="coerce", format="mixed")
+    return out
+
+
 def _merge(base: dict, over: dict) -> dict:
     out = dict(base)
     for k, v in over.items():
@@ -79,7 +94,7 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
     for c in DATE_COLS:
         if c in out:
-            out[c] = pd.to_datetime(out[c], errors="coerce")
+            out[c] = parse_dates(out[c])
     for c in NUMERIC_COLS:
         if c in out:
             out[c] = _to_number(out[c])
@@ -234,12 +249,15 @@ def load_activities(cfg: dict, files: list[str] | None = None) -> pd.DataFrame |
             raise ValueError(f"Activity export has no '{acfg['column_map'][canon]}' column")
         cols[canon] = raw[src]
     a = pd.DataFrame(cols)
-    a["date"] = pd.to_datetime(a["date"], errors="coerce")
+    a["date"] = parse_dates(a["date"])
     lookup = {str(v).strip().lower(): feat for feat, vals in acfg["types"].items() for v in vals}
     a["feature"] = a["type"].astype(str).str.strip().str.lower().map(lookup)
     unmapped = a.loc[a["feature"].isna(), "type"].value_counts()
     if len(unmapped):
         print(f"Ignoring unmapped activity types: {', '.join(f'{k} ({v:,})' for k, v in unmapped.head(8).items())}")
+    bad = a["feature"].notna() & a["date"].isna()
+    if bad.any():  # never drop activity silently: a format mismatch once lost every email open
+        print(f"WARNING: {bad.sum():,} activity rows have unreadable dates and were skipped")
     return a.dropna(subset=["feature", "date"])[["id", "feature", "date"]]
 
 
@@ -257,7 +275,10 @@ def add_engagement(f: pd.DataFrame, acts: pd.DataFrame | None, cfg: dict, ref: p
         for feat in feats:
             f[feat + suffix] = counts[feat].reindex(f.index).fillna(0).astype(int) if feat in counts else 0
     f["n_activities"] = f[feats].sum(axis=1)
-    last = d.groupby("_row")["date"].max().reindex(f.index)
+    # passive signals (e.g. email opens, which privacy features trigger automatically) are
+    # counted but don't make someone look recently active
+    passive = set(cfg["data"]["activity"].get("not_recency", []))
+    last = d[~d["feature"].isin(passive)].groupby("_row")["date"].max().reindex(f.index)
     f["days_since_last_activity"] = (ref - last).dt.days
     f["active_last_30"] = (f["days_since_last_activity"] <= 30).astype(int)
     return f
