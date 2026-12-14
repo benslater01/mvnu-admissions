@@ -405,7 +405,7 @@ LABELS = {
     "merit_award": "Merit award",
     "need_award": "Need-based award",
     "net_price": "Net price",
-    "first_source": "Source",
+    "first_source": "Origin source (grouped)",
     "nazarene": "Tagged Nazarene",
     "ccp": "CCP application",
     "tempas_alumni": "TEMPAS alumni",
