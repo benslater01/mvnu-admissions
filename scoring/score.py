@@ -58,7 +58,7 @@ def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -
     """Three ways to project the class, so planning can use a range instead of one number.
 
     model: the stage models as trained (all past classes count equally).
-    recent: same, but melt and late enrollees use rates weighted toward the newest class.
+    recent: same, but melt and late enrollees are weighted toward the newest class.
     like_last_year: today's applicants and deposits convert at last year's rates from the same
     date. Inquiries and late enrollees use last year's counts, because inquiry pools swing with
     purchased names and aren't comparable year to year.
@@ -75,7 +75,9 @@ def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -
     late_model = proj.get("Not in funnel yet (estimated)", 0)
     last = stats[max(stats)]
     show_w = _weighted(stats, weights, "deposit_to_enroll_enrolled", "deposit_to_enroll_n")
-    late_w = _weighted(stats, weights, "late", "in_funnel") * in_funnel
+    yrs = sorted(stats)[-len(weights):]
+    w = weights[-len(yrs):]
+    late_w = sum(wi * stats[y]["late"] for wi, y in zip(w, yrs)) / sum(w)
     rate = lambda k: last[f"{k}_enrolled"] / last[f"{k}_n"] if last[f"{k}_n"] else 0.0
     rows = [
         ("Model", proj.get("Inquiry", 0), proj.get("Applicant", 0), proj.get("Deposited", 0), late_model),
@@ -145,7 +147,8 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp,
     extra = ([] if "deposit_to_enroll" in stages else
              [{"current_stage": "Deposited", "people": n_dep, "projected_enroll": n_dep * bundle["deposit_show_rate"]}])
     extra += [{"current_stage": "Not in funnel yet (estimated)", "people": np.nan,
-              "projected_enroll": bundle["late_enroll_ratio"] * int(f["in_funnel"].sum())}]
+              "projected_enroll": bundle.get("late_enrollees",
+                                             bundle.get("late_enroll_ratio", 0) * int(f["in_funnel"].sum()))}]
     summary = pd.concat([summary, pd.DataFrame(extra)], ignore_index=True).round(1)
     summary.attrs["scenarios"] = scenarios(summary, f, bundle, cfg)
     summary.attrs["volume_guard"] = guard

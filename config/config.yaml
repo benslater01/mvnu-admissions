@@ -179,7 +179,9 @@ scorecard:
     counts: [1, 2, 4, 8]                  # every other n_* activity count
 
 model:
-  candidates: [logistic, gbm]
+  # blend = average of logistic and gbm; it had the lowest holdout log loss for the applicant
+  # and melt stages in the 2025/2026 backtests. Others available: elasticnet, rf.
+  candidates: [logistic, gbm, blend]
   selection_metric: log_loss       # lower is better; rewards calibrated probabilities
   min_category_count: 25           # rarer categories fold into "infrequent"
   tiers: [A, B, C, D, E]           # quintiles of the stage score, A = highest

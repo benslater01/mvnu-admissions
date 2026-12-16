@@ -297,10 +297,13 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.Da
         d = f[mask & (f["pop_deposited"] == 1)]
         return float(d["enrolled"].mean()) if len(d) else 1.0
 
-    def outside_ratio(mask):  # late enrollees (not in funnel at snapshot) per person who was in it
+    def late_per_class(mask):
+        """Average late enrollees (not in the funnel at the snapshot) per past class. A count,
+        not a ratio to the funnel: the funnel is mostly purchased names, so a ratio swings with
+        list buys (it tripled the Fall 2025 backtest after a large Encoura load)."""
         d = f[mask]
-        late = (d["enrolled"].astype(bool) & (d["in_funnel"] == 0)).sum()
-        return float(late / max(1, d["in_funnel"].sum()))
+        late = (d["enrolled"].astype(bool) & (d["in_funnel"] == 0)).groupby(d["entry_year"]).sum()
+        return float(late.mean()) if len(late) else 0.0
 
     all_rows = pd.Series(True, index=f.index)
     # per-class snapshot counts, for recency-weighted rates and the "like last year" scenario
@@ -319,7 +322,7 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.Da
             st["inquiry_by_source"] = {k: [int(r["size"]), int(r["sum"])] for k, r in g.iterrows()}
         year_stats[int(y)] = st
     bundle = {"year_stats": year_stats, "stages": stages, "cutoff_days": int(cutoff_days), "years": years,
-              "deposit_show_rate": show_rate(all_rows), "late_enroll_ratio": outside_ratio(all_rows)}
+              "deposit_show_rate": show_rate(all_rows), "late_enrollees": late_per_class(all_rows)}
 
     if len(years) >= 2:  # project the latest class from its snapshot using only earlier cohorts
         latest = f["entry_year"] == years[-1]
@@ -334,7 +337,7 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.Da
             lines.append({"stage": "Already deposited", "people": int(dep.sum()),
                       "projected": float(dep.sum() * show_rate(~latest)), "actual": int(f.loc[dep, "enrolled"].sum())})
         lines.append({"stage": "Not in funnel yet", "people": None,
-                      "projected": outside_ratio(~latest) * int(f.loc[latest, "in_funnel"].sum()),
+                      "projected": late_per_class(~latest),
                       "actual": int((f.loc[latest, "enrolled"].astype(bool) & (f.loc[latest, "in_funnel"] == 0)).sum())})
         bundle["backtest"] = {"year": years[-1], "lines": lines,
                               "projected": sum(l["projected"] for l in lines),
