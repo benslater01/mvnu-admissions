@@ -29,6 +29,7 @@ decisions, and run a disparate-impact check before deploying any model that uses
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import json
 import math
@@ -88,21 +89,30 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 # ---------- step 2 ----------
 
 def geocoder_vintage(acs_year: int, session=requests) -> str:
-    """The geocoder vintage that matches the ACS year (e.g. ACS2024_Current)."""
+    """Geocoder vintage whose geography matches the ACS year.
+
+    The ACS<year>_Current vintages return tracts but leave the block blank, so block groups
+    can't be read from them. ACS 5-year data ending 2020-2029 uses 2020 Census geography,
+    which the Census2020_Current vintage returns down to the block.
+    """
     r = session.get(VINTAGES, params={"benchmark": "Public_AR_Current", "format": "json"}, timeout=60)
     r.raise_for_status()
     names = [v["vintageName"] for v in r.json()["vintages"]]
-    want = f"ACS{acs_year}_Current"
+    decade = acs_year // 10 * 10
+    want = f"Census{decade}_Current"
     if want not in names:
-        raise SystemExit(f"Geocoder has no {want}; available: {names}")
+        raise SystemExit(f"Geocoder has no {want} for ACS {acs_year}; available: {names}")
     return want
 
 
 def parse_geocoder(text: str) -> pd.DataFrame:
     """Batch geocoder CSV -> id, match_type, block_group_geoid."""
     rows = []
-    for rec in pd.read_csv(io.StringIO(text), header=None, dtype=str, keep_default_na=False).itertuples(index=False):
-        rec = list(rec) + [""] * 12
+    # Matched rows have 12 fields, unmatched rows only 3, so read row by row.
+    for rec in csv.reader(io.StringIO(text)):
+        if not rec:
+            continue
+        rec = [x.strip() for x in rec] + [""] * 12
         rid, status, mtype = rec[0], rec[2], rec[3]
         state, county, tract, block = rec[8], rec[9], rec[10], rec[11]
         if status == "Match":
@@ -118,11 +128,21 @@ def parse_geocoder(text: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def geocode(d: pd.DataFrame, vintage: str, session=requests) -> pd.DataFrame:
+def geocode(d: pd.DataFrame, vintage: str, session=requests, cache_dir: str | None = None) -> pd.DataFrame:
+    """cache_dir keeps each parsed batch (student_id, match type, block group; no addresses)
+    so a rerun resumes instead of resending addresses."""
     todo = d[d["geocodable"]][["student_id", "street", "city", "state", "zip"]]
     out = []
+    cdir = Path(cache_dir) if cache_dir else None
+    if cdir:
+        cdir.mkdir(parents=True, exist_ok=True)
     for i in range(0, len(todo), BATCH):
         chunk = todo.iloc[i:i + BATCH]
+        part = cdir / f"batch_{i // BATCH:04d}_{vintage}.csv" if cdir else None
+        if part and part.exists():
+            out.append(pd.read_csv(part, dtype=str))
+            print(f"  cached {min(i + BATCH, len(todo)):,} / {len(todo):,}")
+            continue
         buf = chunk.to_csv(index=False, header=False)
         for attempt in range(4):
             try:
@@ -134,7 +154,13 @@ def geocode(d: pd.DataFrame, vintage: str, session=requests) -> pd.DataFrame:
                 if attempt == 3:
                     raise
                 time.sleep(2 ** (attempt + 2))
-        out.append(parse_geocoder(r.text))
+        res = parse_geocoder(r.text)
+        if (res["geocode_match_type"] != "No_Match").any() and res["block_group_geoid"].isna().all():
+            raise SystemExit(f"Geocoder vintage {vintage} returned matches without block codes; stopping "
+                             "before sending more addresses.")
+        if part:
+            res.to_csv(part, index=False)
+        out.append(res)
         print(f"  geocoded {min(i + BATCH, len(todo)):,} / {len(todo):,}")
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame(
         columns=["student_id", "geocode_match_type", "block_group_geoid"])
@@ -316,6 +342,8 @@ def main():
     ap.add_argument("--output", required=True, help="student_id + features (no addresses)")
     ap.add_argument("--geocode", action="store_true",
                     help="send street addresses to the Census geocoder (governance approval required)")
+    ap.add_argument("--geocode-cache", help="folder for parsed geocoder batches (IDs and block groups only), "
+                    "so an interrupted run resumes without resending addresses")
     ap.add_argument("--acs-year", type=int, help="ACS 5-year end year; default: latest available")
     ap.add_argument("--rpp", help="optional CSV of state,rpp (BEA Regional Price Parity, 100 = U.S.)")
     ap.add_argument("--spot-check", help="where to write 10 random geocoded records for hand review "
@@ -332,7 +360,7 @@ def main():
     year = a.acs_year or latest_acs_year()
     print(f"ACS 5-year vintage: {year - 4}-{year}")
     if a.geocode and d["geocodable"].any():
-        geo = geocode(d, geocoder_vintage(year))
+        geo = geocode(d, geocoder_vintage(year), cache_dir=a.geocode_cache)
     else:
         if d["geocodable"].any():
             print("Geocoding skipped (pass --geocode once governance has approved sending addresses); "

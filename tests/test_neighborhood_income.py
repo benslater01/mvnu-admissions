@@ -69,3 +69,15 @@ def test_fallback_order_sentinels_and_state_percentile():
     assert out.loc["bg", "nbhd_income_pctile_state"] == 0.5
     assert pd.isna(out.loc["none", "nbhd_median_income"])
     assert list(out.reset_index().columns) == ["student_id"] + nbhd.FEATURES
+
+
+def test_parse_geocoder_mixed_rows():
+    from scripts.neighborhood_income import parse_geocoder
+    text = ('"S1","1 MAIN ST, TOWN, OH, 43050","No_Match"\n'
+            '"S2","2 ELM ST, TOWN, OH, 43050","Match","Exact","2 ELM ST, TOWN, OH, 43050",'
+            '"-82.48,40.39","123","L","39","083","007000","2012"\n'
+            '"S3","3 OAK, TOWN, OH, 43050","Tie"\n')
+    g = parse_geocoder(text).set_index("student_id")
+    assert g.loc["S1", "geocode_match_type"] == "No_Match"
+    assert g.loc["S2", "block_group_geoid"] == "390830070002"
+    assert g.loc["S3", "geocode_match_type"] == "No_Match"
