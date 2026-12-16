@@ -165,22 +165,10 @@ def _applied(b: pd.DataFrame) -> pd.Series:
     return b[cols].notna().any(axis=1) | b.get("enrolled", pd.Series(0, index=b.index)).fillna(0).astype(bool)
 
 
-def add_feeder(base: pd.DataFrame, source_years=None, lookup: dict | None = None) -> pd.DataFrame:
-    """Feeder-school index from HS CEEB code: how often that school's applicants enroll here,
-    relative to the average applicant (1.0). Measured on applicants because most inquiry records
-    are purchased names; against that yardstick every school with an applicant looked strong.
-
-    Uses other years only, so a student's own class never feeds their own score. Rows outside
-    the source years (e.g. the live cycle) use every source year, or the saved `lookup`.
-    Unknown or blank codes get 1.0 (average).
-    """
-    if "hs_ceeb" not in base:
-        return base
-    b = base.copy()
-    code = b["hs_ceeb"].fillna("").astype(str).str.strip()
-    if lookup is not None:
-        b["feeder_index"] = code.map(lookup).fillna(1.0)
-        return b
+def _history_index(b: pd.DataFrame, code: pd.Series, source_years=None) -> pd.Series:
+    """How often applicants sharing `code` enrolled, relative to the average applicant (1.0),
+    shrunk toward 1.0 for small groups. A student's own class never feeds their own value.
+    Rows outside the source years (e.g. the live cycle) use every source year."""
     years = sorted(source_years if source_years is not None else b["entry_year"].unique())
     in_src = b["entry_year"].isin(years)
     src = b[in_src & _applied(b)]
@@ -197,18 +185,59 @@ def add_feeder(base: pd.DataFrame, source_years=None, lookup: dict | None = None
     yn = b["entry_year"].map(yr["size"]).fillna(0).where(in_src, 0)
     overall = ((yr["sum"].sum() - ye) / (yr["size"].sum() - yn).clip(lower=1)).replace(0, np.nan)
     idx = ((e + FEEDER_PRIOR * overall) / (n + FEEDER_PRIOR) / overall).round(2).fillna(1.0)
-    b["feeder_index"] = idx.where(code != "", 1.0)
+    return idx.where(code != "", 1.0)
+
+
+def _lookup_table(base: pd.DataFrame, code: pd.Series) -> dict:
+    app = _applied(base)
+    base, code = base[app], code[app]
+    g = base[code != ""].groupby(code[code != ""])["enrolled"].agg(["sum", "size"])
+    return _school_index(g["sum"], g["size"], float(base["enrolled"].mean())).to_dict()
+
+
+def _zip_codes(base: pd.DataFrame, digits: int) -> pd.Series:
+    z = base["zip"].fillna("").astype(str).str.extract(r"(\d{5})")[0].fillna("")
+    return z.str[:digits]
+
+
+def add_feeder(base: pd.DataFrame, source_years=None, lookup: dict | None = None,
+               zip_lookups: dict | None = None) -> pd.DataFrame:
+    """History-based location indexes, each 1.0 = an average applicant:
+
+    - feeder_index from HS CEEB code: how often that school's applicants enroll here.
+    - zip3_index / zip5_index from home ZIP (3- or 5-digit), when the export has ZIP.
+
+    Measured on applicants because most inquiry records are purchased names; against that
+    yardstick every school with an applicant looked strong. Unknown or blank codes get 1.0.
+    """
+    b = base.copy()
+    if "hs_ceeb" in b:
+        code = b["hs_ceeb"].fillna("").astype(str).str.strip()
+        b["feeder_index"] = (code.map(lookup).fillna(1.0) if lookup is not None
+                             else _history_index(b, code, source_years))
+    if "zip" in b:
+        for d in (3, 5):
+            code = _zip_codes(b, d)
+            col = f"zip{d}_index"
+            if zip_lookups is not None:
+                b[col] = code.map(zip_lookups.get(col, {})).fillna(1.0)
+            else:
+                b[col] = _history_index(b, code, source_years)
     return b
+
+
+def zip_lookups(base: pd.DataFrame) -> dict:
+    """ZIP -> index across all finished cohorts, for scoring the live cycle and for Slate."""
+    if "zip" not in base:
+        return {}
+    return {f"zip{d}_index": _lookup_table(base, _zip_codes(base, d)) for d in (3, 5)}
 
 
 def feeder_lookup(base: pd.DataFrame) -> dict:
     """CEEB -> feeder index across all finished cohorts, for scoring the live cycle and for Slate."""
     if "hs_ceeb" not in base:
         return {}
-    base = base[_applied(base)]
-    code = base["hs_ceeb"].fillna("").astype(str).str.strip()
-    g = base[code != ""].groupby(code[code != ""])["enrolled"].agg(["sum", "size"])
-    return _school_index(g["sum"], g["size"], float(base["enrolled"].mean())).to_dict()
+    return _lookup_table(base, base["hs_ceeb"].fillna("").astype(str).str.strip())
 
 
 def _haversine_miles(lat1, lon1, lat2, lon2):
@@ -411,6 +440,8 @@ LABELS = {
     "tempas_alumni": "TEMPAS alumni",
     "tempas_pastor": "TEMPAS pastor",
     "feeder_index": "Feeder school index (1.0 = average)",
+    "zip3_index": "3-digit ZIP index (1.0 = average)",
+    "zip5_index": "ZIP code index (1.0 = average)",
     "n_status_visits": "Status page visits",
     "n_calls": "Phone calls",
     "n_texts": "Text messages",

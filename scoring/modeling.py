@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier, VotingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
@@ -32,13 +32,24 @@ def _preprocessor(num, binary, cat, min_count):
     return ColumnTransformer(parts, verbose_feature_names_out=True)
 
 
+def _gbm():
+    return HistGradientBoostingClassifier(max_depth=3, learning_rate=0.05, max_iter=250,
+                                          l2_regularization=1.0, min_samples_leaf=40, random_state=0)
+
+
 def make_model(kind, num, binary, cat, min_count=25):
     pre = _preprocessor(num, binary, cat, min_count)
     if kind == "logistic":
         clf = LogisticRegression(C=0.5, max_iter=5000)
+    elif kind == "elasticnet":
+        clf = LogisticRegression(penalty="elasticnet", solver="saga", l1_ratio=0.5, C=0.5, max_iter=5000)
     elif kind == "gbm":
-        clf = HistGradientBoostingClassifier(max_depth=3, learning_rate=0.05, max_iter=250,
-                                             l2_regularization=1.0, min_samples_leaf=40, random_state=0)
+        clf = _gbm()
+    elif kind == "rf":
+        clf = RandomForestClassifier(n_estimators=300, min_samples_leaf=30, max_features="sqrt",
+                                     n_jobs=-1, random_state=0)
+    elif kind == "blend":  # average of logistic and gradient boosting probabilities
+        clf = VotingClassifier([("lr", LogisticRegression(C=0.5, max_iter=5000)), ("gbm", _gbm())], voting="soft")
     else:
         raise ValueError(f"Unknown model kind {kind}")
     return Pipeline([("pre", pre), ("clf", clf)])
@@ -59,10 +70,23 @@ class RateModel:
 MIN_PER_CLASS = 10
 
 
-def _fit(kind, X, y, num, binary, cat, min_count):
+def _fit(kind, X, y, num, binary, cat, min_count, weight=None):
     if len(y) == 0 or min(np.bincount(y, minlength=2)) < MIN_PER_CLASS:
         return RateModel().fit(X, y)
-    return make_model(kind, num, binary, cat, min_count).fit(X, y)
+    m = make_model(kind, num, binary, cat, min_count)
+    return m.fit(X, y) if weight is None else m.fit(X, y, clf__sample_weight=weight)
+
+
+def year_weights(years: pd.Series, cfg: dict) -> np.ndarray | None:
+    """Per-row training weights from model.train_recency_weights (oldest to newest class).
+    None when not set, which weighs every class equally."""
+    w = cfg.get("model", {}).get("train_recency_weights")
+    if not w:
+        return None
+    order = sorted(int(v) for v in years.unique())
+    w = list(w)[-len(order):]
+    w = [w[0]] * (len(order) - len(w)) + w
+    return years.astype(int).map(dict(zip(order, w))).astype(float).values
 
 
 def _X(f, num, binary, cat):
@@ -214,9 +238,11 @@ def train_stage(f: pd.DataFrame, name: str, stage_cfg: dict, cfg: dict, f_val: p
         test_mask = np.random.default_rng(0).random(len(pop)) < 0.25
         validation = "Random 25% holdout (only one cohort available)"
 
+    wt_all = year_weights(pop["entry_year"], cfg)
+    wt_train = year_weights(pop.loc[~test_mask, "entry_year"], cfg)
     results = {}
     for kind in mcfg.get("candidates", ["logistic"]):
-        m = _fit(kind, Xv[~test_mask], y[~test_mask], num, binary, cat, min_count)
+        m = _fit(kind, Xv[~test_mask], y[~test_mask], num, binary, cat, min_count, wt_train)
         p = m.predict_proba(Xv[test_mask])[:, 1]
         results[kind] = {"metrics": evaluate(y[test_mask], p), "p_test": p}
 
@@ -225,7 +251,7 @@ def train_stage(f: pd.DataFrame, name: str, stage_cfg: dict, cfg: dict, f_val: p
     test_pop = pop[test_mask].reset_index(drop=True)
     fair = fairness(test_pop, y[test_mask], results[chosen]["p_test"], cfg.get("fairness_groups", []))
 
-    final = _fit(chosen, X, y, num, binary, cat, min_count)
+    final = _fit(chosen, X, y, num, binary, cat, min_count, wt_all)
     lr = _fit("logistic", X, y, num, binary, cat, min_count)
     explainable = isinstance(lr, Pipeline)
     chosen_label = "historical rate" if isinstance(final, RateModel) else chosen
