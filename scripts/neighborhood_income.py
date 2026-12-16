@@ -142,23 +142,39 @@ def geocode(d: pd.DataFrame, vintage: str, session=requests) -> pd.DataFrame:
 
 # ---------- step 3 ----------
 
+KEY_HELP = ("The Census API needs a key: request a free one at api.census.gov/data/key_signup.html "
+            "and set it in the CENSUS_API_KEY environment variable.")
+
+
+def _key() -> dict:
+    return {"key": os.environ["CENSUS_API_KEY"]} if os.environ.get("CENSUS_API_KEY") else {}
+
+
+def _missing_key(r) -> bool:
+    return r.status_code in (301, 302, 303, 307) and "missing_key" in r.headers.get("location", "") or \
+        "invalid_key" in r.headers.get("location", "")
+
+
 def latest_acs_year(session=requests, start: int | None = None) -> int:
     year = start or pd.Timestamp.today().year
     for y in range(year, year - 6, -1):
         if (CACHE / str(y) / "zcta.csv").exists():
             return y
-        r = session.get(ACS_URL.format(year=y) + "/variables/B19013_001E.json", timeout=60)
+        r = session.get(ACS_URL.format(year=y), params={"get": "NAME", "for": "us:1", **_key()},
+                        timeout=60, allow_redirects=False)
+        if _missing_key(r):
+            raise SystemExit(KEY_HELP)
         if r.status_code == 200:
             return y
     raise SystemExit("No ACS 5-year vintage found in the last six years")
 
 
 def _get(year: int, params: dict, session=requests) -> pd.DataFrame:
-    p = {"get": ",".join(["NAME"] + VARS), **params}
-    if os.environ.get("CENSUS_API_KEY"):
-        p["key"] = os.environ["CENSUS_API_KEY"]
+    p = {"get": ",".join(["NAME"] + VARS), **params, **_key()}
     for attempt in range(4):
-        r = session.get(ACS_URL.format(year=year), params=p, timeout=300)
+        r = session.get(ACS_URL.format(year=year), params=p, timeout=300, allow_redirects=False)
+        if _missing_key(r):
+            raise SystemExit(KEY_HELP)
         if r.status_code == 200:
             rows = r.json()
             return pd.DataFrame(rows[1:], columns=rows[0])
