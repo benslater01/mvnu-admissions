@@ -34,6 +34,7 @@ data:
     intended_major: Intended Major
     athlete: Tagged Athlete?
     nazarene: Tagged Nazarene?
+    denomination: Denomination
     ccp: CCP App Exists
     tempas_alumni: TEMPAS Alumni?
     tempas_pastor: TEMPAS Pastor?
@@ -95,6 +96,11 @@ data:
     - [Search - Christian Connector, 'Christian Connector|_CC_']
     - [Search - Student Paths, 'Student Paths']
     - [Search - other lists, 'RNL|Royall|NonResponders|Carnegie|CollegeXpress|CLT|College Raptor|Intersect|Plexuss|ZeeMee|SS01|mile radius|home school|Name Buy|Search']
+
+  # Denomination values that don't count toward other_christian (blank and Nazarene don't either)
+  denomination_not_christian: [Other, No Preference, None, Muslim, Islam, Buddhist, Judaism, Jewish,
+                               Hindu, Hinduism, Sikh, Atheist, Agnostic, Unitarian, Latter-day Saints,
+                               Mormon, Jehovah's Witness, Bahai]
 
   # app_status values meaning the application is closed without admit (excluded from scoring)
   closed_statuses: [Denied, Deny, Withdrawn, Cancelled, Incomplete-Closed]

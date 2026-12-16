@@ -106,6 +106,13 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         if c in out:
             out[c] = out[c].astype("string").str.strip().replace("", pd.NA)
 
+    if "denomination" in out:
+        # Every Nazarene is already tagged; the new signal is "some other Christian church".
+        # Blank, "Other", "No Preference" and non-Christian faiths count as no.
+        not_christian = {s.lower() for s in cfg["data"].get("denomination_not_christian", [])}
+        d = out["denomination"].fillna("").str.lower()
+        out["other_christian"] = ((d != "") & (d != "nazarene") & ~d.isin(not_christian)).astype(int)
+
     groups = cfg["data"].get("source_groups")
     if groups and "first_source" in out:
         out["first_source_raw"] = out["first_source"]
@@ -436,6 +443,7 @@ LABELS = {
     "net_price": "Net price",
     "first_source": "Origin source (grouped)",
     "nazarene": "Tagged Nazarene",
+    "other_christian": "Other Christian denomination",
     "ccp": "CCP application",
     "tempas_alumni": "TEMPAS alumni",
     "tempas_pastor": "TEMPAS pastor",

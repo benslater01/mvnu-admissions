@@ -31,7 +31,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 CAMPUS = (40.3934, -82.4857)  # Mount Vernon, OH
 PII = re.compile(r"\bname\b|e-?mail|phone|mobile|\bcell\b|address|street|\bcity\b|birth|\bdob\b|\bssn\b|"
-                 r"social security|parent|guardian", re.I)
+                 r"social security|parent|guardian|zip\s*\+?\s*4|add-?on", re.I)
 REQUIRED_ACTIVITY = ["Activity Type", "Activity Date"]
 
 
