@@ -109,6 +109,10 @@ def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp, activity_path
             apply_scorecard(pop, card, cfg).to_csv(out / f"slate_scorecard_check_{st}.csv", index=False)
     summary.to_csv(out / "class_projection.csv", index=False)
     print(summary.to_string(index=False))
+    for g in summary.attrs.get("volume_guard", []):
+        print(f"Volume guard: {g['origin_source']} has {g['inquiries']:,} inquiries (past max "
+              f"{g['largest_past_pool']:,}); projecting {g['historical_rate_enrollees']} from them, "
+              f"not the model's {g['model_enrollees']}")
     print(f"\nProjected incoming class: {summary['projected_enroll'].sum():.0f}")
     sc = summary.attrs.get("scenarios")
     if sc is not None and not sc.empty:

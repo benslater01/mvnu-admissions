@@ -24,6 +24,36 @@ def _weighted(stats: dict, weights: list, num: str, den: str) -> float:
     return sum(wi * stats[y][num] for wi, y in zip(w, years)) / n if n else float("nan")
 
 
+def volume_guard(scored: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -> list[dict]:
+    """When an origin source's inquiry pool is far bigger than any past class at this date
+    (e.g. a list load that went wrong), the model is extrapolating. For those inquiries the
+    projection uses the source's historical enroll rate per name instead; scores, tiers and
+    ranking are left alone. Changes scored['p_enroll'] in place and returns what it changed."""
+    multiple = cfg.get("model", {}).get("inquiry_volume_guard", 2.0)
+    stats = {int(k): v for k, v in (bundle.get("year_stats") or {}).items()}
+    if not multiple or not stats or "first_source" not in f:
+        return []
+    inq = f[f["pop_inquiry_to_app"] == 1]
+    src = inq.set_index("id")["first_source"].fillna("Unknown")
+    rows = scored["current_stage"].eq("Inquiry")
+    group = scored.loc[rows, "id"].map(src)
+    changes = []
+    for g, n_now in group.value_counts().items():
+        past = [stats[y].get("inquiry_by_source", {}).get(g, [0, 0]) for y in sorted(stats)]
+        biggest = max((n for n, _ in past), default=0)
+        if biggest < 100 or n_now <= multiple * biggest:
+            continue
+        rate = sum(e for _, e in past) / max(1, sum(n for n, _ in past))
+        idx = group.index[group == g]
+        before = float(scored.loc[idx, "p_enroll"].sum())
+        after = rate * n_now
+        if before > after:  # only ever pulls an inflated pool down
+            scored.loc[idx, "p_enroll"] = (scored.loc[idx, "p_enroll"] * after / before).round(6)
+            changes.append({"origin_source": g, "inquiries": int(n_now), "largest_past_pool": int(biggest),
+                            "model_enrollees": round(before, 1), "historical_rate_enrollees": round(after, 1)})
+    return changes
+
+
 def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -> pd.DataFrame:
     """Three ways to project the class, so planning can use a range instead of one number.
 
@@ -102,6 +132,11 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp,
         }))
     scored = pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["id", "current_stage", "p_next_step", "p_enroll"])
 
+    guard = volume_guard(scored, f, bundle, cfg)
+    for g in guard:
+        warnings.warn(f"{g['origin_source']}: {g['inquiries']:,} inquiries vs at most {g['largest_past_pool']:,} "
+                      f"in past classes; projecting {g['historical_rate_enrollees']} enrollees from them at the "
+                      f"historical rate instead of the model's {g['model_enrollees']}.")
     summary = (scored.groupby("current_stage")
                .agg(people=("id", "size"), projected_next_step=("p_next_step", "sum"),
                     projected_enroll=("p_enroll", "sum"))
@@ -113,6 +148,7 @@ def score(base: pd.DataFrame, bundle: dict, cfg: dict, as_of: pd.Timestamp,
               "projected_enroll": bundle["late_enroll_ratio"] * int(f["in_funnel"].sum())}]
     summary = pd.concat([summary, pd.DataFrame(extra)], ignore_index=True).round(1)
     summary.attrs["scenarios"] = scenarios(summary, f, bundle, cfg)
+    summary.attrs["volume_guard"] = guard
     order = {"Deposited": 0, "Applicant": 1, "Inquiry": 2}
     scored = scored.sort_values(["current_stage", "p_next_step"], key=lambda c: c.map(order) if c.name == "current_stage" else -c)
     return scored, summary

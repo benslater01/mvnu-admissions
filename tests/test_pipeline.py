@@ -220,3 +220,19 @@ def test_activity_dates_in_mixed_formats_are_all_kept(cfg, tmp_path):
                   "Activity Date": ["2026-01-05 00:00:00", "2026-01-06", "2026-02-07"]}).to_csv(p, index=False)
     acts = load_activities(cfg, [str(p)])
     assert len(acts) == 3 and acts["date"].notna().all()
+
+
+def test_volume_guard_pulls_an_unprecedented_inquiry_pool_to_its_historical_rate():
+    import pandas as pd
+    from scoring.score import volume_guard
+    ids = [f"s{i}" for i in range(1200)]
+    src = ["Big list"] * 1000 + ["Fair"] * 200
+    f = pd.DataFrame({"id": ids, "first_source": src, "pop_inquiry_to_app": 1})
+    scored = pd.DataFrame({"id": ids, "current_stage": "Inquiry", "p_enroll": 0.01, "p_next_step": 0.02})
+    stats = {2025: {"inquiry_by_source": {"Big list": [300, 0], "Fair": [200, 4]}},
+             2026: {"inquiry_by_source": {"Big list": [200, 1], "Fair": [250, 5]}}}
+    changes = volume_guard(scored, f, {"year_stats": stats}, {"model": {"inquiry_volume_guard": 2.0}})
+    assert [c["origin_source"] for c in changes] == ["Big list"]
+    assert abs(scored.loc[:999, "p_enroll"].sum() - 1000 * 1 / 500) < 1e-6   # 1 enrollee per 500 names
+    assert scored.loc[1000:, "p_enroll"].eq(0.01).all()                       # normal pools untouched
+    assert scored["p_next_step"].eq(0.02).all()                               # scores untouched
