@@ -7,3 +7,5 @@ __pycache__/
 .pytest_cache/
 data/sample/*
 !data/sample/.gitkeep
+# Public Census downloads, cached by vintage
+data/cache/
