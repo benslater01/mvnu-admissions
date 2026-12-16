@@ -61,7 +61,23 @@ Outputs land in `outputs/` (gitignored):
 | `class_projection.csv` | projected enrollees by stage |
 | `projection_scenarios.csv` | the projection three ways (model, recent-year rates, same as last year) for planning |
 
+The projection guards itself against list loads unlike anything it has seen: if an origin source's
+inquiry pool is more than twice its largest past pool at the same date, those inquiries are projected
+at the source's historical rate (scores are unchanged). Late enrollees are an average count per class,
+not a share of the funnel, so purchased-name volume doesn't swing them.
+
 `train` and `score` also run separately. `--as-of` defaults to today. Retrain the scorecards once a year after census; retrain the projection whenever you score at a different point in the cycle (it takes seconds).
+
+## Neighborhood income (optional feature)
+
+`scripts/neighborhood_income.py` adds ACS 5-year neighborhood estimates (median household income,
+poverty, homeownership, bachelor's share) by block group, falling back to tract and then ZIP (ZCTA).
+It needs a free Census API key in `CENSUS_API_KEY`. Block groups need street addresses sent to the
+Census geocoder (`--geocode`), which requires FERPA/data-governance approval first; without it,
+records get ZIP-level values. These are neighborhood estimates, not family income: use them for
+yield, aid-budget and outreach models, never admit decisions, and run a disparate-impact check
+before deploying a model that uses them. In the Fall 2025/2026 backtests, ZIP-level income did not
+improve the enrollment models, so it is not in the stage models.
 
 ## Trying it on sample data
 

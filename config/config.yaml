@@ -124,7 +124,8 @@ stages:
     numeric: [log_distance, days_inquiry_before_term, feeder_index,
               n_email_opens, n_email_clicks, n_status_visits, n_events, n_calls, n_texts,
               days_since_last_activity]
-    binary: [in_state, athlete, nazarene, ccp, tempas_alumni, tempas_pastor, visited, active_last_30]
+    binary: [in_state, athlete, nazarene, other_christian, ccp, tempas_alumni, tempas_pastor, visited,
+             active_last_30]
     categorical: [first_source, intended_major]
 
   # Everyone who has applied and not deposited, admitted or not. Deposited students
@@ -138,7 +139,7 @@ stages:
     numeric: [log_distance, days_app_before_term, feeder_index,
               n_email_clicks_90d, n_status_visits_90d, n_events, n_calls_90d, n_texts_90d,
               days_since_last_activity]
-    binary: [admitted_now, in_state, athlete, nazarene, ccp, tempas_alumni, tempas_pastor, visited,
+    binary: [admitted_now, in_state, athlete, nazarene, other_christian, ccp, tempas_alumni, tempas_pastor, visited,
              fafsa_filed, active_last_30]
     categorical: [first_source, intended_major]
 

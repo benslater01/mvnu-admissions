@@ -50,6 +50,9 @@ For each feature:
    (a lookup table or a field on the school record), and give blank or unlisted codes 1.0.
    **Source group** works the same way: `outputs/slate_source_groups.csv` maps every Trad Origin
    Source to its group. New sources that aren't listed get the "Other" row.
+   **Other Christian denomination** is yes when Denomination is filled, isn't Nazarene, and isn't
+   one of `denomination_not_christian` in `config/config.yaml` (Other, No Preference, non-Christian
+   faiths). Blank is no.
 4. **Add up the points** for the scorecard matching the record's stage, and store the total
    (0–100) and tier in a field counselors can see, filter on and put in queries.
 
