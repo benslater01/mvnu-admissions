@@ -77,6 +77,15 @@ def test_snapshot_after_events(cfg):
     assert f["visited"] == 1 and f["fafsa_filed"] == 1
 
 
+def test_athlete_tag_counts_from_its_date(cfg):
+    df = one_person(cfg, **{"Tagged Athlete?": "Y", "Date Tagged Athlete": "02/01/2026",
+                            "Sport": "Men's Soccer - Varsity"})
+    before = build_features(df, cfg, cutoff_days=days_before_term(pd.Timestamp("2025-12-01"), 2026, cfg)).iloc[0]
+    after = build_features(df, cfg, cutoff_days=days_before_term(pd.Timestamp("2026-03-01"), 2026, cfg)).iloc[0]
+    assert before["athlete"] == 0 and pd.isna(before["sport"])
+    assert after["athlete"] == 1 and after["sport"] == "Men's Soccer"
+
+
 def test_enrolled_implies_admitted_and_applied(cfg):
     df = one_person(cfg, **{"Admit Date": "", "Application Submitted Date": ""})
     f = build_features(df, cfg).iloc[0]

@@ -103,6 +103,8 @@ def main(argv=None):
     ap.add_argument("--id-column", default="Slate ID", help="the Slate identifier column in every export")
     ap.add_argument("--current-term", required=True, help='entry term still in progress, e.g. "Fall 2027"')
     ap.add_argument("--zip-centroids", help="Census ZCTA gazetteer file; defaults to the zipcodes package")
+    ap.add_argument("--key-in", help="an earlier key: students already in it keep their Study ID, so files "
+                    "keyed by Study ID (activity, neighborhood income) still line up. New students get new IDs.")
     ap.add_argument("--key-out", required=True, help="where to save Study ID <-> Slate ID (outside this repo)")
     ap.add_argument("--out", default=str(ROOT / "data" / "raw"))
     ap.add_argument("--config", default=str(ROOT / "config" / "config.yaml"))
@@ -127,7 +129,21 @@ def main(argv=None):
     people = drop_pii(people, {a.id_column}, "people")
 
     ids = people[a.id_column].dropna().unique()
-    key = pd.DataFrame({a.id_column: ids, "Study ID": [f"S{secrets.token_hex(5)}" for _ in ids]})
+    known = {}
+    if a.key_in:
+        old = pd.read_csv(Path(a.key_in).expanduser(), dtype=str)
+        known = dict(zip(old[a.id_column], old["Study ID"]))
+    used = set(known.values())
+    def mint():
+        while True:
+            s = f"S{secrets.token_hex(5)}"
+            if s not in used:
+                used.add(s)
+                return s
+    key = pd.DataFrame({a.id_column: ids, "Study ID": [known.get(i) or mint() for i in ids]})
+    if a.key_in:
+        print(f"  reused {sum(i in known for i in ids):,} Study IDs from the earlier key; "
+              f"{sum(i not in known for i in ids):,} new")
     to_study = dict(zip(key[a.id_column], key["Study ID"]))
     people.insert(0, "Study ID", people.pop(a.id_column).map(to_study))
 

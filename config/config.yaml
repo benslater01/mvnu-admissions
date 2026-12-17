@@ -33,6 +33,8 @@ data:
     hs_gpa: HS GPA
     intended_major: Intended Major
     athlete: Tagged Athlete?
+    athlete_date: Date Tagged Athlete  # tags count only from this date, so past classes match today
+    sport: Sport
     nazarene: Tagged Nazarene?
     denomination: Denomination
     ccp: CCP App Exists

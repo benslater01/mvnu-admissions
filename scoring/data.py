@@ -9,7 +9,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
-DATE_COLS = ["inquiry_date", "app_date", "admit_date", "deposit_date", "first_visit_date", "fafsa_date"]
+DATE_COLS = ["inquiry_date", "app_date", "admit_date", "deposit_date", "first_visit_date", "fafsa_date",
+             "athlete_date"]
 NUMERIC_COLS = ["distance_miles", "latitude", "longitude", "hs_gpa", "test_score", "visit_count",
                 "fafsa_rank", "merit_award", "need_award", "net_price"]
 BOOL_COLS = ["enrolled", "athlete", "legacy", "first_gen", "nazarene", "ccp", "tempas_alumni",
@@ -112,6 +113,11 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         not_christian = {s.lower() for s in cfg["data"].get("denomination_not_christian", [])}
         d = out["denomination"].fillna("").str.lower()
         out["other_christian"] = ((d != "") & (d != "nazarene") & ~d.isin(not_christian)).astype(int)
+    if "sport" in out:
+        # "Baseball - Varsity" and "Baseball" are the same sport; squad level isn't known early on.
+        s = out["sport"].fillna("").astype(str).str.replace(r"\s*-\s*(Varsity|Reserve|JV|Junior Varsity)\s*$", "",
+                                                             regex=True, case=False).str.strip()
+        out["sport"] = s.replace("", np.nan)
 
     groups = cfg["data"].get("source_groups")
     if groups and "first_source" in out:
@@ -409,6 +415,14 @@ def build_features(df: pd.DataFrame, cfg: dict, cutoff_days: int | None = None,
 
     if "test_score" in f:
         f["test_missing"] = f["test_score"].isna().astype(int)
+
+    # Athlete tags count from the date they were added, so a past class looks the way it did on
+    # the snapshot date (coaches keep tagging recruits through spring). Tags without a date count.
+    if "athlete_date" in f and "athlete" in f:
+        tagged = (f["athlete"] == 1) & (by_cutoff("athlete_date") | f["athlete_date"].isna())
+        f["athlete"] = tagged.astype(int)
+        if "sport" in f:
+            f["sport"] = f["sport"].where(tagged)
 
     # engagement and aid, gated to the snapshot
     if "first_visit_date" in f:
