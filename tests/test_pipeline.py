@@ -263,7 +263,9 @@ def test_slate_upload_two_files_and_checks(tmp_path):
     res = slate_upload({}, out, str(key), pd.Timestamp("2026-12-17"))
     app = pd.read_csv(res["paths"]["application_predictor"][0])
     enr = pd.read_csv(res["paths"]["enrollment_predictor"][0])
+    melt = pd.read_csv(res["paths"]["melt_predictor"][0])
     assert list(app["Slate ID"]) == ["g1", "g2"] and list(enr["Slate ID"]) == ["g3"]
+    assert list(melt["Slate ID"]) == ["g4"] and melt.loc[0, "Probability"] == 90
     assert "Study ID" not in app.columns and "id" not in app.columns
     assert app.loc[0, "Helping"] == "a; b; c"          # top 3 reasons only
     assert app["Score"].tolist() == [50, 100]          # percentile within stage

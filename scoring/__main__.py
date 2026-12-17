@@ -3,7 +3,7 @@
   python -m scoring train --as-of 2026-12-03                 # fit models for this point in the cycle
   python -m scoring score --as-of 2026-12-03 --input FILE    # score the live cycle, project the class
   python -m scoring run   --as-of 2026-12-03 --input FILE    # both
-  python -m scoring slate-upload --key KEY.csv               # two dated CSVs for Slate's SFTP import
+  python -m scoring slate-upload --key KEY.csv               # three dated CSVs for Slate's SFTP import
 
 --as-of defaults to today. Models are fit on where past cohorts stood the same number of days
 before term start, so retrain whenever you score at a meaningfully different point (monthly is fine).

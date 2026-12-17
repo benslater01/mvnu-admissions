@@ -79,14 +79,16 @@ Mismatches are almost always band edges (≥ vs >) or date windows.
 
 ## Loading scores by SFTP
 
-`python -m scoring slate-upload --key KEY.csv` writes `application_predictor_YYYY-MM-DD.csv` and
-`enrollment_predictor_YYYY-MM-DD.csv`. Set up one source format per file:
+`python -m scoring slate-upload --key KEY.csv` writes `application_predictor_YYYY-MM-DD.csv`,
+`enrollment_predictor_YYYY-MM-DD.csv` and `melt_predictor_YYYY-MM-DD.csv`. In the melt file a low
+score means high melt risk (Probability is the chance the student shows at census). Set up one
+source format per file:
 
 - **Match on Slate ID** (the person GUID). Turn off record creation so a bad row can't make a new person.
 - **Fields:** Score and Probability as numbers, Tier as a prompt (A-E), Helping, Hurting and Score Date
   as text/date, Score Change as a number. Use separate fields per file (for example
-  `Application Predictor Score` and `Enrollment Predictor Score`) so one load doesn't overwrite the other.
-- **Overwrite** existing values, and use a filename pattern (`application_predictor_*.csv`) so the
+  `Application Predictor Score`, `Enrollment Predictor Score` and `Melt Predictor Score`) so one load doesn't overwrite another.
+- **Overwrite** existing values, and use a filename pattern (`application_predictor_*.csv` and so on) so the
   dated files pick up automatically.
 - A student who moves stages drops out of one file and lands in the other; their old field keeps its
   last value. Filter views on Score Date, or clear the field in a rule when the stage changes.

@@ -75,13 +75,14 @@ not a share of the funnel, so purchased-name volume doesn't swing them.
 python -m scoring slate-upload --key /secure/location/study_id_key.csv
 ```
 
-Writes two dated files to `outputs/slate_upload/` for a Slate SFTP source format:
-`application_predictor_YYYY-MM-DD.csv` (inquiries) and `enrollment_predictor_YYYY-MM-DD.csv`
-(applicants not yet deposited). Columns: Slate ID, Score (percentile within the stage, 1-100),
+Writes three dated files to `outputs/slate_upload/` for Slate SFTP source formats:
+`application_predictor_YYYY-MM-DD.csv` (inquiries), `enrollment_predictor_YYYY-MM-DD.csv`
+(applicants not yet deposited) and `melt_predictor_YYYY-MM-DD.csv` (deposited students; Probability
+is the chance they show at census, so a low score means high melt risk). Columns: Slate ID, Score (percentile within the stage, 1-100),
 Probability (chance of the next step, in percent), Tier, Score Change (vs the previous file),
 Helping and Hurting (top three reasons each), Score Date. No Study IDs or other fields go in.
 It writes nothing if any student is missing from the key, a Slate ID repeats, a score is out of
-range, or a file's row count moved more than 10% since the last one (`--max-swing`, `--force`).
+range, or a file's row count moved more than 10% (and more than 25 rows) since the last one (`--max-swing`, `--force`).
 Re-export with `--key-in` before scoring so new students get Study IDs in the key.
 
 `train` and `score` also run separately. `--as-of` defaults to today. Retrain the scorecards once a year after census; retrain the projection whenever you score at a different point in the cycle (it takes seconds).

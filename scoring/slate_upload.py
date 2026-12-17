@@ -1,9 +1,10 @@
-"""Two CSVs for Slate's SFTP source format: an application predictor (inquiries) and an
-enrollment predictor (applicants), keyed by Slate ID.
+"""Three CSVs for Slate's SFTP source format, keyed by Slate ID: an application predictor
+(inquiries), an enrollment predictor (applicants) and a melt predictor (deposited students,
+where a low score means high melt risk).
 
 Reads <output.dir>/scored_current_cycle.csv from the latest `run`, swaps the
 Study ID for the Slate ID using the key file (kept outside the repo), checks the files, and
-writes them dated. Nothing but Slate ID and score fields goes into either file.
+writes them dated. Nothing but Slate ID and score fields goes into any file.
 """
 from __future__ import annotations
 
@@ -15,7 +16,10 @@ import pandas as pd
 EXPORTS = {
     "Inquiry": "application_predictor",
     "Applicant": "enrollment_predictor",
+    "Deposited": "melt_predictor",
 }
+# Small files (deposits early in the cycle) swing by percentage easily; ignore moves this small.
+MIN_SWING_ROWS = 25
 COLUMNS = ["Slate ID", "Score", "Probability", "Tier", "Score Change", "Helping", "Hurting", "Score Date"]
 MAX_REASONS = 3
 
@@ -78,7 +82,7 @@ def check(df: pd.DataFrame, previous: pd.DataFrame | None, name: str, max_swing:
         problems.append(f"{name}: {bad} scores missing or outside 1-100")
     if previous is not None and len(previous):
         swing = abs(len(df) - len(previous)) / len(previous)
-        if swing > max_swing:
+        if swing > max_swing and abs(len(df) - len(previous)) > MIN_SWING_ROWS:
             problems.append(f"{name}: {len(df)} rows vs {len(previous)} last time "
                             f"({swing:.0%} change, limit {max_swing:.0%})")
     return problems
