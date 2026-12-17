@@ -3,6 +3,7 @@
   python -m scoring train --as-of 2026-12-03                 # fit models for this point in the cycle
   python -m scoring score --as-of 2026-12-03 --input FILE    # score the live cycle, project the class
   python -m scoring run   --as-of 2026-12-03 --input FILE    # both
+  python -m scoring slate-upload --key KEY.csv               # two dated CSVs for Slate's SFTP import
 
 --as-of defaults to today. Models are fit on where past cohorts stood the same number of days
 before term start, so retrain whenever you score at a meaningfully different point (monthly is fine).
@@ -21,6 +22,7 @@ from .modeling import train_all
 from .report import render
 from .scorecard import apply_scorecard, build_scorecard, table_frame
 from .score import PACE, days_before_term, score
+from .slate_upload import UploadCheckFailed, slate_upload
 
 
 def _out_dir(cfg) -> Path:
@@ -129,11 +131,16 @@ def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp, activity_path
 
 def main():
     ap = argparse.ArgumentParser(prog="python -m scoring")
-    ap.add_argument("command", choices=["train", "score", "run"])
+    ap.add_argument("command", choices=["train", "score", "run", "slate-upload"])
     ap.add_argument("--config", default="config/config.yaml")
     ap.add_argument("--input", help="current-cycle export to score")
     ap.add_argument("--activity", help="current-cycle activity export (default: data.activity.files)")
     ap.add_argument("--as-of", default=None, help="YYYY-MM-DD, default today")
+    ap.add_argument("--key", help="slate-upload: Slate ID / Study ID key (keep outside the repo)")
+    ap.add_argument("--out-dir", help="slate-upload: where to write (default <output.dir>/slate_upload)")
+    ap.add_argument("--max-swing", type=float, default=0.10,
+                    help="slate-upload: stop if a file's row count moves more than this vs last time")
+    ap.add_argument("--force", action="store_true", help="slate-upload: write even if checks fail")
     a = ap.parse_args()
     as_of = pd.Timestamp(a.as_of) if a.as_of else pd.Timestamp.today().normalize()
     if a.command in ("score", "run") and not a.input:
@@ -142,6 +149,18 @@ def main():
         train(a.config, as_of)
     if a.command in ("score", "run"):
         run_score(a.config, a.input, as_of, a.activity)
+    if a.command == "slate-upload":
+        if not a.key:
+            ap.error("slate-upload needs --key")
+        cfg = load_config(a.config)
+        try:
+            res = slate_upload(cfg, _out_dir(cfg), a.key, as_of, a.out_dir, a.max_swing, a.force)
+        except UploadCheckFailed as e:
+            raise SystemExit(str(e))
+        for w in res["warnings"]:
+            print(f"WARNING (forced): {w}")
+        for name, (p, n) in res["paths"].items():
+            print(f"Wrote {p} ({n} rows)")
 
 
 if __name__ == "__main__":

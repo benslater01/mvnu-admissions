@@ -245,3 +245,30 @@ def test_volume_guard_pulls_an_unprecedented_inquiry_pool_to_its_historical_rate
     assert abs(scored.loc[:999, "p_enroll"].sum() - 1000 * 1 / 500) < 1e-6   # 1 enrollee per 500 names
     assert scored.loc[1000:, "p_enroll"].eq(0.01).all()                       # normal pools untouched
     assert scored["p_next_step"].eq(0.02).all()                               # scores untouched
+
+
+def test_slate_upload_two_files_and_checks(tmp_path):
+    import pytest
+    from scoring.slate_upload import UploadCheckFailed, slate_upload
+    out = tmp_path / "out"; out.mkdir()
+    pd.DataFrame({
+        "id": ["S1", "S2", "S3", "S4"],
+        "current_stage": ["Inquiry", "Inquiry", "Applicant", "Deposited"],
+        "p_next_step": [0.001, 0.02, 0.6, 0.9],
+        "stage_score": [0, 2, 60, 90], "tier": ["E", "A", "B", "A"],
+        "helping": ["a; b; c; d", "", "x", "y"], "hurting": ["", "z", "", ""],
+    }).to_csv(out / "scored_current_cycle.csv", index=False)
+    key = tmp_path / "key.csv"
+    pd.DataFrame({"Slate ID": ["g1", "g2", "g3", "g4"], "Study ID": ["S1", "S2", "S3", "S4"]}).to_csv(key, index=False)
+    res = slate_upload({}, out, str(key), pd.Timestamp("2026-12-17"))
+    app = pd.read_csv(res["paths"]["application_predictor"][0])
+    enr = pd.read_csv(res["paths"]["enrollment_predictor"][0])
+    assert list(app["Slate ID"]) == ["g1", "g2"] and list(enr["Slate ID"]) == ["g3"]
+    assert "Study ID" not in app.columns and "id" not in app.columns
+    assert app.loc[0, "Helping"] == "a; b; c"          # top 3 reasons only
+    assert app["Score"].tolist() == [50, 100]          # percentile within stage
+    # A key missing a student stops the run and writes nothing new.
+    pd.DataFrame({"Slate ID": ["g1"], "Study ID": ["S1"]}).to_csv(key, index=False)
+    with pytest.raises(UploadCheckFailed):
+        slate_upload({}, out, str(key), pd.Timestamp("2026-12-24"))
+    assert not list((out / "slate_upload").glob("*2026-12-24*"))

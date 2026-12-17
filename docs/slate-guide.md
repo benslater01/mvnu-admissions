@@ -76,3 +76,17 @@ Mismatches are almost always band edges (≥ vs >) or date windows.
 - The Python pipeline (`python -m scoring run`) is still the tool for the **class projection**:
   calibrated to a specific point in the cycle and adding up to a headcount. The Slate score is
   for **ranking and prioritizing** students; don't sum Slate points into a forecast.
+
+## Loading scores by SFTP
+
+`python -m scoring slate-upload --key KEY.csv` writes `application_predictor_YYYY-MM-DD.csv` and
+`enrollment_predictor_YYYY-MM-DD.csv`. Set up one source format per file:
+
+- **Match on Slate ID** (the person GUID). Turn off record creation so a bad row can't make a new person.
+- **Fields:** Score and Probability as numbers, Tier as a prompt (A-E), Helping, Hurting and Score Date
+  as text/date, Score Change as a number. Use separate fields per file (for example
+  `Application Predictor Score` and `Enrollment Predictor Score`) so one load doesn't overwrite the other.
+- **Overwrite** existing values, and use a filename pattern (`application_predictor_*.csv`) so the
+  dated files pick up automatically.
+- A student who moves stages drops out of one file and lands in the other; their old field keeps its
+  last value. Filter views on Score Date, or clear the field in a rule when the stage changes.

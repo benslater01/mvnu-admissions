@@ -69,6 +69,21 @@ inquiry pool is more than twice its largest past pool at the same date, those in
 at the source's historical rate (scores are unchanged). Late enrollees are an average count per class,
 not a share of the funnel, so purchased-name volume doesn't swing them.
 
+### Pushing scores to Slate
+
+```bash
+python -m scoring slate-upload --key /secure/location/study_id_key.csv
+```
+
+Writes two dated files to `outputs/slate_upload/` for a Slate SFTP source format:
+`application_predictor_YYYY-MM-DD.csv` (inquiries) and `enrollment_predictor_YYYY-MM-DD.csv`
+(applicants not yet deposited). Columns: Slate ID, Score (percentile within the stage, 1-100),
+Probability (chance of the next step, in percent), Tier, Score Change (vs the previous file),
+Helping and Hurting (top three reasons each), Score Date. No Study IDs or other fields go in.
+It writes nothing if any student is missing from the key, a Slate ID repeats, a score is out of
+range, or a file's row count moved more than 10% since the last one (`--max-swing`, `--force`).
+Re-export with `--key-in` before scoring so new students get Study IDs in the key.
+
 `train` and `score` also run separately. `--as-of` defaults to today. Retrain the scorecards once a year after census; retrain the projection whenever you score at a different point in the cycle (it takes seconds).
 
 ## Neighborhood income (optional feature)
@@ -86,8 +101,8 @@ median income ranked within the student's state, 0-100, joined by Study ID from
 `data.neighborhood.file`. In the Fall 2025/2026 backtests ZIP-level income didn't help and block-group
 income helped the applicant stage slightly (log loss 0.2870 to 0.2860); the inquiry and melt
 stages got worse with it, so they leave it out. If the file is missing the feature is skipped.
-It is in the Python projection only, not the Slate scorecards (`scorecard.drop`), so Slate needs no
-income field.
+It is left out of the Slate scorecards (`scorecard.drop`). The applicant scores sent by
+`slate-upload` do include it, and its reason text can appear under Helping or Hurting.
 
 ## Trying it on sample data
 
