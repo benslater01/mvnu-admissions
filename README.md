@@ -27,6 +27,8 @@ No financial aid data is used; Slate doesn't have it.
 
 **Engagement that can't backfire.** Lifetime activity counts pile up the longer someone sits at a stage, which makes stalled applicants look engaged. The applicant and deposit scorecards use last-90-day counts, and engagement is constrained so doing more never costs points. Email opens are left out of the scorecard because privacy features open mail automatically; clicks are used instead.
 
+**Headline projection: pace.** The class projection carries last year's same-date results forward: last year's inquiry-stage enrollee count, and its applicant and deposit conversion rates at the same date, plus the average late adds. In the Fall 2025 and 2026 backtests (`scripts/backtest_projection.py`, five snapshots each) it missed by 3.9% on average and 8% at most; summing the model's student probabilities missed by 13%. The model still ranks students for Slate and shows where this year's engagement differs. Set `model.headline: model` to switch.
+
 **Honest validation.** Everything trains on the older cohorts and is tested on the newest one it never saw. The report also backtests the class projection: "standing in December 2025, what would we have projected for Fall 2026?"
 
 **No leakage, no demographics.** Deposit, housing and orientation can't be inputs. Sex, race/ethnicity and first-gen status are never inputs either; they're only used to check accuracy across groups.
@@ -59,7 +61,8 @@ Outputs land in `outputs/` (gitignored):
 | `slate_scorecard_check_<stage>.csv` | Python's points per student, to verify the Slate build |
 | `scored_current_cycle.csv` | per-student probability, tier and reasons |
 | `class_projection.csv` | projected enrollees by stage |
-| `projection_scenarios.csv` | the projection three ways (model, recent-year rates, same as last year) for planning |
+| `projection_scenarios.csv` | the projection four ways: pace (the headline), model, model with recent-year melt and late adds, pace with applicants by origin source |
+| `projection_backtest.csv` | from `scripts/backtest_projection.py`: each method's miss on past classes at five points in the cycle |
 
 The projection guards itself against list loads unlike anything it has seen: if an origin source's
 inquiry pool is more than twice its largest past pool at the same date, those inquiries are projected

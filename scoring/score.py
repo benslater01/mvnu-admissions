@@ -54,6 +54,9 @@ def volume_guard(scored: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict)
     return changes
 
 
+PACE = "Pace (last year's same-date rates)"
+
+
 def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -> pd.DataFrame:
     """Three ways to project the class, so planning can use a range instead of one number.
 
@@ -82,12 +85,17 @@ def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -
     w = weights[-len(yrs):]
     late_w = sum(wi * stats[y]["late"] for wi, y in zip(w, yrs)) / sum(w)
     rate = lambda k: last[f"{k}_enrolled"] / last[f"{k}_n"] if last[f"{k}_n"] else 0.0
+    # Pace: last year's same-date results carried forward. Inquiries as last year's count (inquiry
+    # pools swing with list buys, so a per-name rate doesn't travel), applicants and deposits at
+    # last year's same-date rates, late adds at the per-class average. In the Fall 2025/2026
+    # backtests (five snapshots each) it missed by 3.9% on average and 8% at most; the model
+    # alone missed by 13%. The model still ranks students and shows engagement shifts.
     rows = [
+        (PACE, last["inquiry_to_app_enrolled"], n_app * rate("app_to_enroll"),
+         n_dep * rate("deposit_to_enroll"), late_model),
         ("Model", proj.get("Inquiry", 0), proj.get("Applicant", 0), proj.get("Deposited", 0), late_model),
         ("Model, recent-year melt and late adds", proj.get("Inquiry", 0), proj.get("Applicant", 0),
          n_dep * show_w, late_w),
-        (f"Same conversion as Fall {max(stats)}", last["inquiry_to_app_enrolled"],
-         n_app * rate("app_to_enroll"), n_dep * rate("deposit_to_enroll"), last["late"]),
     ]
     by_src = last.get("app_by_source")
     if by_src and "first_source" in f and "pop_app_to_enroll" in f:
@@ -95,8 +103,8 @@ def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -
         apps = f.loc[f["pop_app_to_enroll"] == 1, "first_source"].fillna("Unknown")
         src_rate = {k: e / n for k, (n, e) in by_src.items() if n >= 20}
         from_apps = float(apps.map(src_rate).fillna(overall).sum())
-        rows.append((f"Same conversion as Fall {max(stats)}, by origin source", last["inquiry_to_app_enrolled"],
-                     from_apps, n_dep * rate("deposit_to_enroll"), last["late"]))
+        rows.append((f"Pace, applicants by origin source", last["inquiry_to_app_enrolled"],
+                     from_apps, n_dep * rate("deposit_to_enroll"), late_model))
     out = pd.DataFrame(rows, columns=["scenario", "from_inquiries", "from_applicants", "from_deposits",
                                       "not_in_funnel_yet"])
     out["projected_class"] = out.iloc[:, 1:].sum(axis=1)

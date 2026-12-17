@@ -210,6 +210,10 @@ model:
   # at the same date, the projection uses that source's historical rate per name (scores
   # and tiers are unchanged). Catches list loads unlike anything the model has seen.
   inquiry_volume_guard: 2.0
+  # Headline class projection. pace = last year's same-date rates (inquiries as last year's
+  # count); it beat the model in the Fall 2025/2026 backtests (3.9% vs 13% average miss).
+  # model = sum of student-level probabilities. Both are always reported.
+  headline: pace
 
 output:
   dir: outputs

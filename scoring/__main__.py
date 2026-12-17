@@ -20,7 +20,7 @@ from .data import add_feeder, canonicalize, feeder_lookup, load_activities, load
 from .modeling import train_all
 from .report import render
 from .scorecard import apply_scorecard, build_scorecard, table_frame
-from .score import days_before_term, score
+from .score import PACE, days_before_term, score
 
 
 def _out_dir(cfg) -> Path:
@@ -113,8 +113,13 @@ def run_score(cfg_path: str, input_path: str, as_of: pd.Timestamp, activity_path
         print(f"Volume guard: {g['origin_source']} has {g['inquiries']:,} inquiries (past max "
               f"{g['largest_past_pool']:,}); projecting {g['historical_rate_enrollees']} from them, "
               f"not the model's {g['model_enrollees']}")
-    print(f"\nProjected incoming class: {summary['projected_enroll'].sum():.0f}")
     sc = summary.attrs.get("scenarios")
+    model_total = summary["projected_enroll"].sum()
+    if cfg.get("model", {}).get("headline", "pace") == "pace" and sc is not None and not sc.empty:
+        pace = float(sc.loc[sc["scenario"] == PACE, "projected_class"].iloc[0])
+        print(f"\nProjected incoming class: {pace:.0f} (pace). Model: {model_total:.0f}.")
+    else:
+        print(f"\nProjected incoming class: {model_total:.0f}")
     if sc is not None and not sc.empty:
         sc.to_csv(out / "projection_scenarios.csv", index=False)
         print("\nScenarios:\n" + sc.to_string(index=False))
