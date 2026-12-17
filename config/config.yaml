@@ -170,7 +170,8 @@ scorecard:
   max_points: 100
   # test_missing/active_last_30 are redundant once banded. Email opens are dropped because
   # Apple Mail and other privacy features "open" messages automatically; clicks are reliable.
-  drop: [test_missing, active_last_30, n_email_opens]
+  # Neighborhood income stays in the Python projection only; it is not a Slate field.
+  drop: [test_missing, active_last_30, n_email_opens, nbhd_income_pctile]
   monotonic: true                          # numeric bands only move one way (no zig-zag points)
   # Doing more of these can never cost points. If the data says otherwise (usually
   # survivorship: likely enrollees deposit and leave the pool), the feature gets 0 points.

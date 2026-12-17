@@ -320,6 +320,10 @@ def train_all(base: pd.DataFrame, cfg: dict, cutoff_days: int, activities: pd.Da
         if "first_source" in inq:
             g = inq.groupby(inq["first_source"].fillna("Unknown"))["enrolled"].agg(["size", "sum"])
             st["inquiry_by_source"] = {k: [int(r["size"]), int(r["sum"])] for k, r in g.iterrows()}
+        app = d[d["pop_app_to_enroll"] == 1] if "pop_app_to_enroll" in d else d.iloc[:0]
+        if "first_source" in app:
+            g = app.groupby(app["first_source"].fillna("Unknown"))["enrolled"].agg(["size", "sum"])
+            st["app_by_source"] = {k: [int(r["size"]), int(r["sum"])] for k, r in g.iterrows()}
         year_stats[int(y)] = st
     bundle = {"year_stats": year_stats, "stages": stages, "cutoff_days": int(cutoff_days), "years": years,
               "deposit_show_rate": show_rate(all_rows), "late_enrollees": late_per_class(all_rows)}

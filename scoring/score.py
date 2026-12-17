@@ -62,6 +62,9 @@ def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -
     like_last_year: today's applicants and deposits convert at last year's rates from the same
     date. Inquiries and late enrollees use last year's counts, because inquiry pools swing with
     purchased names and aren't comparable year to year.
+    like_last_year_by_source: the same, but each origin source's applicants convert at that
+    source's rate last year, so a shift in the applicant mix counts. Sources with fewer than 20
+    applicants last year use last year's overall rate.
     """
     stats = bundle.get("year_stats")
     if not stats:
@@ -86,6 +89,14 @@ def scenarios(summary: pd.DataFrame, f: pd.DataFrame, bundle: dict, cfg: dict) -
         (f"Same conversion as Fall {max(stats)}", last["inquiry_to_app_enrolled"],
          n_app * rate("app_to_enroll"), n_dep * rate("deposit_to_enroll"), last["late"]),
     ]
+    by_src = last.get("app_by_source")
+    if by_src and "first_source" in f and "pop_app_to_enroll" in f:
+        overall = rate("app_to_enroll")
+        apps = f.loc[f["pop_app_to_enroll"] == 1, "first_source"].fillna("Unknown")
+        src_rate = {k: e / n for k, (n, e) in by_src.items() if n >= 20}
+        from_apps = float(apps.map(src_rate).fillna(overall).sum())
+        rows.append((f"Same conversion as Fall {max(stats)}, by origin source", last["inquiry_to_app_enrolled"],
+                     from_apps, n_dep * rate("deposit_to_enroll"), last["late"]))
     out = pd.DataFrame(rows, columns=["scenario", "from_inquiries", "from_applicants", "from_deposits",
                                       "not_in_funnel_yet"])
     out["projected_class"] = out.iloc[:, 1:].sum(axis=1)

@@ -83,6 +83,8 @@ median income ranked within the student's state, 0-100, joined by Study ID from
 `data.neighborhood.file`. In the Fall 2025/2026 backtests ZIP-level income didn't help and block-group
 income helped the applicant stage slightly (log loss 0.2870 to 0.2860); the inquiry and melt
 stages got worse with it, so they leave it out. If the file is missing the feature is skipped.
+It is in the Python projection only, not the Slate scorecards (`scorecard.drop`), so Slate needs no
+income field.
 
 ## Trying it on sample data
 

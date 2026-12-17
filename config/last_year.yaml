@@ -1,0 +1,10 @@
+# Scenario: "this class will look like Fall 2026."
+#   python -m scoring run --config config/last_year.yaml --as-of ... --input ... --activity ...
+# Same as config.yaml, but the stage models weight the newest class 4x when training, and
+# melt and late enrollees use the newest class only. Writes to outputs/last_year/.
+extends: config.yaml
+model:
+  train_recency_weights: [1, 1, 4]
+  recency_weights: [0, 0, 1]
+output:
+  dir: outputs/last_year

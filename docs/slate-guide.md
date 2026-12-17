@@ -53,9 +53,6 @@ For each feature:
    **Other Christian denomination** is yes when Denomination is filled, isn't Nazarene, and isn't
    one of `denomination_not_christian` in `config/config.yaml` (Other, No Preference, non-Christian
    faiths). Blank is no.
-   **Neighborhood income percentile** (applicant scorecard only) isn't in Slate: upload it to a
-   person field from `scripts/neighborhood_income.py` output (0-100, blank = Missing row). Label it
-   as a neighborhood estimate, not family income, and keep it off reader and decision screens.
 4. **Add up the points** for the scorecard matching the record's stage, and store the total
    (0–100) and tier in a field counselors can see, filter on and put in queries.
 
