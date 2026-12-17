@@ -1,12 +1,12 @@
 # Agent Brief: MVNU 2027-28 NTR Target and Net Revenue
 
-**How to use this:** Paste this whole file into your AI agent (Claude, ChatGPT, Copilot) as the first message, or attach it with `NTR_Housing_Model.xlsx`. Then ask your questions. The brief has all the data, the method, and the conclusions so far.
+**How to use this:** Paste this whole file into your AI agent (Claude, ChatGPT, Copilot) as the first message, or attach it with `NTR_Housing_Model.xlsx`. Then ask your questions. The brief has all the data, the method, and the conclusions so far. The package also holds `BOARD_CASE.md` (the one-page case to the Board) and `BOARD_DECK.md` (key points of the Board slide deck).
 
 ---
 
 ## Instructions for the agent
 
-You are helping Mount Vernon Nazarene University leadership set a net tuition revenue (NTR) target for the 2027-28 new-student class. **The Board of Trustees asked for $11,800 NTR. Leadership is petitioning to set the goal at $10,800 instead, and this analysis supports that request.** Keep the case honest: if a question turns up evidence that favors $11,800, say so plainly. Use only the data in this brief and the attached workbook unless the user gives you more. When you calculate:
+You are helping Mount Vernon Nazarene University leadership set a net tuition revenue (NTR) target for the 2027-28 new-student class. **The Board of Trustees asked for $11,800 NTR for the incoming class. Leadership is petitioning to set the goal at $10,800 instead, and this analysis supports that request.** Keep the case honest: if a question turns up evidence that favors $11,800, say so plainly. Use only the data in this brief and the attached workbook unless the user gives you more. When you calculate:
 
 1. Always include housing and food revenue. Leaving it out understates what each student is worth and makes cutting enrollment look cheaper than it is.
 2. Show the math in a short table and state your assumptions.
@@ -127,7 +127,7 @@ Continuing students move up one class at the 2027-28 price ($39,508) with their 
 - No current segment averages $11,800. The best is non-Nazarene non-athletes at $11,039. Nazarene non-athletes average $6,482.
 - $10,800 still raises campus NTR about $1.08M (+10.8%) and the campus average about $1,000.
 - At 370 students, the gap between the two goals is $380K, about 3.4% of total NTR. It's a third of what retention assumptions swing ($1.14M).
-- If the Board means **$11,800 as a campus-wide average**, the new class would need about **$15,050 NTR** (a 62% discount). That isn't achievable in one year, because continuing students' aid is already committed. Confirm which one the Board means.
+- Both goals ($10,800 and $11,800) apply to the incoming class only, not the campus-wide average.
 - A side table in the FAN Plan pairs a 130 / 90 / 130 / 50 class (athletes, Nazarene, non-Nazarene, transfer) with 72.8% / 72% / 68.4% / 62.3% discounts. Those work out to about $11,900 blended NTR, which looks like the $11,800 path. Compared with current first-year unfunded discounts, it means athletes 74.5% → 72.8%, **Nazarene 80.2% → 72%**, and non-Nazarene 72.4% → 68.4%. This is an interpretation of unlabeled notes, so confirm it.
 - The FAN Plan's "Room & Food" lines are total aid minus T&F. That's aid applied beyond tuition, not housing revenue, so don't treat them as housing income. Also, cell B1107 (Nazarene avg) divides by the athlete count. Its value is wrong, but the total column is correct.
 
