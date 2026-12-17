@@ -76,8 +76,13 @@ It needs a free Census API key in `CENSUS_API_KEY`. Block groups need street add
 Census geocoder (`--geocode`), which requires FERPA/data-governance approval first; without it,
 records get ZIP-level values. These are neighborhood estimates, not family income: use them for
 yield, aid-budget and outreach models, never admit decisions, and run a disparate-impact check
-before deploying a model that uses them. In the Fall 2025/2026 backtests, ZIP-level income did not
-improve the enrollment models, so it is not in the stage models.
+before deploying a model that uses them.
+
+The applicant (Application to Enrollment) stage uses one of them, `nbhd_income_pctile`: block-group
+median income ranked within the student's state, 0-100, joined by Study ID from
+`data.neighborhood.file`. In the Fall 2025/2026 backtests ZIP-level income didn't help and block-group
+income helped the applicant stage slightly (log loss 0.2870 to 0.2860); the inquiry and melt
+stages got worse with it, so they leave it out. If the file is missing the feature is skipped.
 
 ## Trying it on sample data
 

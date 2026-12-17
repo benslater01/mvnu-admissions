@@ -135,6 +135,31 @@ def canonicalize(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     if "enrolled" not in out:
         out = _derive_enrolled(out, cfg)
     out.attrs["missing_columns"] = [m for m in missing if m != "enrolled"]
+    return add_neighborhood(out, cfg)
+
+
+def add_neighborhood(out: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """Join neighborhood income (scripts/neighborhood_income.py output) by Study ID.
+
+    nbhd_income_pctile is the neighborhood's median household income ranked within its state,
+    0-100. It is a neighborhood estimate, not family income: yield models only, never admit
+    decisions. Records with no match stay blank. If the file isn't there, the feature is skipped.
+    """
+    ncfg = cfg["data"].get("neighborhood") or {}
+    path = ncfg.get("file")
+    if not path:
+        return out
+    full = Path(path) if Path(path).is_absolute() else Path(cfg.get("_root", ".")) / path
+    attrs = dict(out.attrs)
+    if not full.exists():
+        attrs.setdefault("missing_columns", []).append("nbhd_income_pctile")
+        out.attrs = attrs
+        return out
+    nb = pd.read_csv(full, dtype={"student_id": str}, usecols=["student_id", "nbhd_income_pctile_state"])
+    nb = nb.drop_duplicates("student_id").set_index("student_id")["nbhd_income_pctile_state"]
+    out = out.copy()
+    out["nbhd_income_pctile"] = (out["id"].astype(str).map(nb) * 100).round()
+    out.attrs = attrs
     return out
 
 
@@ -444,6 +469,7 @@ LABELS = {
     "first_source": "Origin source (grouped)",
     "nazarene": "Tagged Nazarene",
     "other_christian": "Other Christian denomination",
+    "nbhd_income_pctile": "Neighborhood income percentile in state (estimate, not family income)",
     "ccp": "CCP application",
     "tempas_alumni": "TEMPAS alumni",
     "tempas_pastor": "TEMPAS pastor",

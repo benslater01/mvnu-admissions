@@ -43,6 +43,12 @@ data:
     fafsa_date: FAFSA Received Date
     enrolled: Enrolled at Census   # optional; see enrolled_statuses
 
+  # Neighborhood income (scripts/neighborhood_income.py): census block-group median household
+  # income, ranked within the student's state (0-100). A neighborhood estimate, not family
+  # income. Used only in the applicant yield model; never for admit decisions.
+  neighborhood:
+    file: data/raw/nbhd_features_bg.csv
+
   # Who counts as enrolled. Uses the Enrolled at Census column if the export has one;
   # otherwise any Application Status below; otherwise a deposit (ignores summer melt).
   enrolled_statuses: [Enrolled]   # MVNU's Slate status for students who enrolled
@@ -136,7 +142,7 @@ stages:
   app_to_enroll:
     label: Application to Enrollment
     target: enrolled
-    numeric: [log_distance, days_app_before_term, feeder_index,
+    numeric: [log_distance, days_app_before_term, feeder_index, nbhd_income_pctile,
               n_email_clicks_90d, n_status_visits_90d, n_events, n_calls_90d, n_texts_90d,
               days_since_last_activity]
     binary: [admitted_now, in_state, athlete, nazarene, other_christian, ccp, tempas_alumni, tempas_pastor, visited,
@@ -182,6 +188,7 @@ scorecard:
     days_app_before_term: [150, 210, 270]
     days_since_last_activity: [30, 90, 180]
     days_deposit_before_term: [60, 120, 180]
+    nbhd_income_pctile: [20, 40, 60, 80]
     n_email_opens: [2, 5, 10, 20]
     counts: [1, 2, 4, 8]                  # every other n_* activity count
 
